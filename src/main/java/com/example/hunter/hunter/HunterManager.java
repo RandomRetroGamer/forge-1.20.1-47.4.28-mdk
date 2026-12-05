@@ -1,0 +1,143 @@
+package com.example.hunter;
+
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import net.minecraft.server.level.ServerChunkCache;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+
+public class HunterManager {
+    private static final String HUNTER_DATA_KEY = "hunter:is_hunter";
+    private static final String PREVIOUS_MAYFLY_KEY = "hunter:previous_mayfly";
+    private static final Set<UUID> HUNTERS = new HashSet<>();
+    private static final Set<UUID> VISIBLE_TO_EVERYONE = new HashSet<>();
+    private static final Map<UUID, UUID> CHOSEN = new HashMap<>();
+
+    public static boolean isHunter(UUID id) { return HUNTERS.contains(id); }
+    public static void addHunter(ServerPlayer player) {
+        HUNTERS.add(player.getUUID());
+        player.getPersistentData().putBoolean(HUNTER_DATA_KEY, true);
+        enableHunterFlight(player);
+        retrack(player);
+    }
+    public static void removeHunter(ServerPlayer player) {
+        UUID id = player.getUUID();
+        HUNTERS.remove(id);
+        VISIBLE_TO_EVERYONE.remove(id);
+        CHOSEN.remove(id);
+        player.getPersistentData().remove(HUNTER_DATA_KEY);
+        HunterAuraEvents.clearTrail(player);
+        if (player.getPersistentData().contains(PREVIOUS_MAYFLY_KEY)) {
+            boolean previouslyCouldFly = player.getPersistentData().getBoolean(PREVIOUS_MAYFLY_KEY);
+            player.getAbilities().mayfly = previouslyCouldFly;
+            if (!previouslyCouldFly) {
+                player.getAbilities().flying = false;
+            }
+            player.getPersistentData().remove(PREVIOUS_MAYFLY_KEY);
+            player.onUpdateAbilities();
+        }
+        retrack(player);
+    }
+    public static void restoreHunter(ServerPlayer player) {
+        UUID id = player.getUUID();
+        if (player.getPersistentData().getBoolean(HUNTER_DATA_KEY)) {
+            HUNTERS.add(id);
+            enableHunterFlight(player);
+            HunterAuraEvents.clearTrail(player);
+        } else {
+            HUNTERS.remove(id);
+        }
+        retrack(player);
+    }
+    public static void copyHunterStatus(Player original, Player clone) {
+        if (original.getPersistentData().getBoolean(HUNTER_DATA_KEY)) {
+            clone.getPersistentData().putBoolean(HUNTER_DATA_KEY, true);
+            if (original.getPersistentData().contains(PREVIOUS_MAYFLY_KEY)) {
+                clone.getPersistentData().putBoolean(
+                    PREVIOUS_MAYFLY_KEY,
+                    original.getPersistentData().getBoolean(PREVIOUS_MAYFLY_KEY)
+                );
+            }
+            HUNTERS.add(clone.getUUID());
+            if (clone instanceof ServerPlayer serverPlayer) {
+                enableHunterFlight(serverPlayer);
+            }
+        }
+    }
+    public static UUID chosenFor(UUID hunter) { return CHOSEN.get(hunter); }
+    public static boolean appearsToEveryone(UUID hunter) { return VISIBLE_TO_EVERYONE.contains(hunter); }
+
+    public static List<UUID> huntersChoosing(UUID target) {
+        return CHOSEN.entrySet().stream()
+            .filter(e -> e.getValue().equals(target)).map(Map.Entry::getKey).toList();
+    }
+
+    public static void setChosen(ServerPlayer hunter, UUID target) {
+        VISIBLE_TO_EVERYONE.remove(hunter.getUUID());
+        if (target == null) CHOSEN.remove(hunter.getUUID());
+        else CHOSEN.put(hunter.getUUID(), target);
+        if (target == null) {
+            HunterAuraEvents.clearTrail(hunter);
+        }
+        retrack(hunter);
+    }
+
+    public static void setVisibleToEveryone(ServerPlayer hunter) {
+        CHOSEN.remove(hunter.getUUID());
+        VISIBLE_TO_EVERYONE.add(hunter.getUUID());
+        retrack(hunter);
+    }
+
+    public static final int BLIND_COST = 5;
+
+    public static ServerPlayer blindNearestPlayer(ServerPlayer hunter) {
+        ServerPlayer target = hunter.serverLevel().players().stream()
+            .filter(p -> p != hunter)
+            .filter(p -> p.distanceToSqr(hunter) <= 25.0)
+            .min(Comparator.comparingDouble(p -> p.distanceToSqr(hunter)))
+            .orElse(null);
+        if (target == null) {
+            return null;
+        }
+
+        AngerData anger = AngerData.get(hunter.server);
+        if (!anger.trySpend(BLIND_COST)) {
+            return null;
+        }
+        if (!target.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 50))) {
+            anger.add(BLIND_COST);
+            return null;
+        }
+        return target;
+    }
+
+    public static boolean shouldHide(Entity e, ServerPlayer viewer) {
+        if (!(e instanceof ServerPlayer hunter) || !isHunter(hunter.getUUID())) return false;
+        if (viewer.getUUID().equals(hunter.getUUID())) return false;
+        if (VISIBLE_TO_EVERYONE.contains(hunter.getUUID())) return false;
+        return !viewer.getUUID().equals(CHOSEN.get(hunter.getUUID()));
+    }
+
+    private static void retrack(ServerPlayer hunter) {
+        ServerChunkCache cache = hunter.serverLevel().getChunkSource();
+        cache.removeEntity(hunter);
+        cache.addEntity(hunter);
+    }
+
+    private static void enableHunterFlight(ServerPlayer hunter) {
+        if (!hunter.getPersistentData().contains(PREVIOUS_MAYFLY_KEY)) {
+            hunter.getPersistentData().putBoolean(PREVIOUS_MAYFLY_KEY, hunter.getAbilities().mayfly);
+        }
+        hunter.getAbilities().mayfly = true;
+        hunter.onUpdateAbilities();
+    }
+}

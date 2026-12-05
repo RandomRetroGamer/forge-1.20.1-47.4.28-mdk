@@ -1,0 +1,192 @@
+package com.example.hunter;
+
+import java.util.List;
+import java.util.UUID;
+
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+public class HunterScreen extends Screen {
+    private static final int PANEL_WIDTH = 420;
+    private static final int PANEL_HEIGHT = 340;
+    private static final int ROW_HEIGHT = 24;
+    private final List<HunterNetwork.PlayerOption> players;
+    private final UUID chosen;
+    private final boolean visibleToEveryone;
+    private final int points;
+    private int firstVisiblePlayer;
+
+    public HunterScreen(List<HunterNetwork.PlayerOption> players, UUID chosen,
+            boolean visibleToEveryone, int points) {
+        super(Component.literal("Hunter visibility"));
+        this.players = List.copyOf(players);
+        this.chosen = chosen;
+        this.visibleToEveryone = visibleToEveryone;
+        this.points = points;
+    }
+
+    @Override
+    protected void init() {
+        int left = panelLeft();
+        int top = panelTop();
+        int buttonWidth = (panelWidth() - 48) / 2;
+        int buttonY = top + 56;
+
+        String invisibleLabel = chosen == null && !visibleToEveryone
+            ? "Invisible (current)" : "Invisible to everyone";
+        String everyoneLabel = visibleToEveryone
+            ? "Everyone (current)" : "Visible to everyone";
+
+        addRenderableWidget(Button.builder(Component.literal(invisibleLabel), button ->
+            choose(HunterNetwork.MODE_INVISIBLE, null)
+        ).bounds(left + 16, buttonY, buttonWidth, 20).build());
+        addRenderableWidget(Button.builder(Component.literal(everyoneLabel), button ->
+            choose(HunterNetwork.MODE_EVERYONE, null)
+        ).bounds(left + 32 + buttonWidth, buttonY, buttonWidth, 20).build());
+        Button blindButton = Button.builder(
+            Component.literal("Blind nearest (5 pts, within 5 blocks)"),
+            button -> choose(HunterNetwork.MODE_BLIND_NEAREST, null)
+        ).bounds(left + 16, top + 82, panelWidth() - 32, 20).build();
+        blindButton.active = points >= HunterManager.BLIND_COST;
+        addRenderableWidget(blindButton);
+        addRenderableWidget(Button.builder(Component.literal("Close"), button -> onClose())
+            .bounds(left + panelWidth() - 76, top + panelHeight() - 28, 60, 20).build());
+    }
+
+    @Override
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        renderBackground(graphics);
+
+        int left = panelLeft();
+        int top = panelTop();
+        int right = left + panelWidth();
+        int bottom = top + panelHeight();
+
+        graphics.fill(left - 2, top - 2, right + 2, bottom + 2, 0xB0000000);
+        graphics.fill(left, top, right, bottom, 0xF0141B27);
+        graphics.fill(left, top, right, top + 2, 0xFF58B7C7);
+        graphics.drawCenteredString(font, title, width / 2, top + 13, 0xFFFFFFFF);
+        graphics.drawCenteredString(font, currentSetting(), width / 2, top + 34, 0xFFB7C8D8);
+        graphics.drawCenteredString(font, "Anger: " + points, width / 2, top + 46, 0xFFE8A04A);
+        graphics.drawString(font, "Choose who can see you", left + 16, top + 110, 0xFFE0E8F0);
+
+        int rowTop = listTop();
+        int rowBottom = listBottom();
+        graphics.fill(left + 14, rowTop - 2, right - 14, rowBottom, 0xFF0D121B);
+
+        int rowCount = visibleRowCount();
+        if (players.isEmpty()) {
+            graphics.drawCenteredString(font, "No other players are online", width / 2,
+                rowTop + 10, 0xFF9BAAB9);
+        } else {
+            for (int row = 0; row < rowCount; row++) {
+                int playerIndex = firstVisiblePlayer + row;
+                if (playerIndex >= players.size()) {
+                    break;
+                }
+                HunterNetwork.PlayerOption player = players.get(playerIndex);
+                int y = rowTop + row * ROW_HEIGHT;
+                boolean selected = player.id().equals(chosen);
+                boolean hovered = mouseX >= left + 18 && mouseX <= right - 18
+                    && mouseY >= y && mouseY < y + ROW_HEIGHT - 2;
+                int color = selected ? 0xFF24493E : hovered ? 0xFF283749 : 0xFF1A2431;
+                graphics.fill(left + 18, y, right - 18, y + ROW_HEIGHT - 2, color);
+                String label = selected ? player.name() + "  [current]" : player.name();
+                graphics.drawString(font, label, left + 28, y + 6,
+                    selected ? 0xFF8FE0B3 : 0xFFE0E8F0);
+                graphics.drawString(font, ">", right - 34, y + 5, 0xFF7F9AAF);
+            }
+        }
+
+        if (firstVisiblePlayer > 0) {
+            graphics.drawCenteredString(font, "^", right - 24, rowTop + 2, 0xFF9BAAB9);
+        }
+        if (firstVisiblePlayer + rowCount < players.size()) {
+            graphics.drawCenteredString(font, "v", right - 24, rowBottom - 12, 0xFF9BAAB9);
+        }
+
+        super.render(graphics, mouseX, mouseY, partialTick);
+    }
+
+    private String currentSetting() {
+        if (visibleToEveryone) {
+            return "Current: visible to everyone";
+        }
+        if (chosen != null) {
+            return players.stream()
+                .filter(player -> player.id().equals(chosen))
+                .map(player -> "Current: visible only to " + player.name())
+                .findFirst()
+                .orElse("Current: invisible to everyone");
+        }
+        return "Current: invisible to everyone";
+    }
+
+    private void choose(int mode, UUID target) {
+        HunterNetwork.sendMenuAction(mode, target);
+        onClose();
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        int rowTop = listTop();
+        int rowBottom = listBottom();
+        if (button == 0 && mouseX >= panelLeft() + 18 && mouseX <= panelLeft() + panelWidth() - 18
+                && mouseY >= rowTop && mouseY < rowBottom) {
+            int row = (int) (mouseY - rowTop) / ROW_HEIGHT;
+            int playerIndex = firstVisiblePlayer + row;
+            if (row < visibleRowCount() && playerIndex < players.size()) {
+                choose(HunterNetwork.MODE_PLAYER, players.get(playerIndex).id());
+                return true;
+            }
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
+        if (mouseX >= panelLeft() && mouseX <= panelLeft() + panelWidth()
+                && mouseY >= listTop() && mouseY <= listBottom() && players.size() > visibleRowCount()) {
+            int maxOffset = players.size() - visibleRowCount();
+            firstVisiblePlayer = Math.max(0, Math.min(maxOffset,
+                firstVisiblePlayer - (int) Math.signum(delta)));
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, delta);
+    }
+
+    private int visibleRowCount() {
+        return Math.max(1, (listBottom() - listTop()) / ROW_HEIGHT);
+    }
+
+    private int panelWidth() {
+        return Math.min(PANEL_WIDTH, width - 32);
+    }
+
+    private int panelHeight() {
+        return Math.min(PANEL_HEIGHT, height - 24);
+    }
+
+    private int panelLeft() {
+        return (width - panelWidth()) / 2;
+    }
+
+    private int panelTop() {
+        return (height - panelHeight()) / 2;
+    }
+
+    private int listTop() {
+        return panelTop() + 132;
+    }
+
+    private int listBottom() {
+        return panelTop() + panelHeight() - 40;
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+}
