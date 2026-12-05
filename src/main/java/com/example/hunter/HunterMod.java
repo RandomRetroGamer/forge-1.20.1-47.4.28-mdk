@@ -43,6 +43,13 @@ public class HunterMod {
                     if (HunterManager.isHunter(p.getUUID())) HunterNetwork.openMenu(p);
                     return 1;
                 }))
+                .then(Commands.literal("release").executes(c -> {
+                    ServerPlayer p = c.getSource().getPlayerOrException();
+                    boolean ended = HunterPossession.end(p);
+                    c.getSource().sendSuccess(() -> Component.literal(
+                        ended ? "You left the body." : "You aren't controlling anyone."), false);
+                    return 1;
+                }))
                 .then(Commands.literal("points")
                     .executes(c -> showAngerPoints(c.getSource()))
                     .then(Commands.literal("get").executes(c -> showAngerPoints(c.getSource())))

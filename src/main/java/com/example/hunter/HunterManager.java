@@ -30,6 +30,7 @@ public class HunterManager {
         retrack(player);
     }
     public static void removeHunter(ServerPlayer player) {
+        HunterPossession.end(player);
         UUID id = player.getUUID();
         HUNTERS.remove(id);
         VISIBLE_TO_EVERYONE.remove(id);
@@ -138,19 +139,27 @@ public class HunterManager {
     }
 
     public static boolean shouldHide(Entity e, ServerPlayer viewer) {
-        if (!(e instanceof ServerPlayer hunter) || !isHunter(hunter.getUUID())) return false;
-        if (viewer.getUUID().equals(hunter.getUUID())) return false;
-        if (VISIBLE_TO_EVERYONE.contains(hunter.getUUID())) return false;
-        return !viewer.getUUID().equals(CHOSEN.get(hunter.getUUID()));
+        if (!(e instanceof ServerPlayer target)) return false;
+
+        if (HunterPossession.isPossessed(target.getUUID())
+                && viewer.getUUID().equals(HunterPossession.driverOf(target.getUUID()))) {
+            return true;
+        }
+
+        if (!isHunter(target.getUUID())) return false;
+        if (viewer.getUUID().equals(target.getUUID())) return false;
+        if (HunterPossession.isPossessing(target.getUUID())) return true;
+        if (VISIBLE_TO_EVERYONE.contains(target.getUUID())) return false;
+        return !viewer.getUUID().equals(CHOSEN.get(target.getUUID()));
     }
 
-    private static void retrack(ServerPlayer hunter) {
+    static void retrack(ServerPlayer hunter) {
         ServerChunkCache cache = hunter.serverLevel().getChunkSource();
         cache.removeEntity(hunter);
         cache.addEntity(hunter);
     }
 
-    private static void enableHunterFlight(ServerPlayer hunter) {
+    static void enableHunterFlight(ServerPlayer hunter) {
         if (!hunter.getPersistentData().contains(PREVIOUS_MAYFLY_KEY)) {
             hunter.getPersistentData().putBoolean(PREVIOUS_MAYFLY_KEY, hunter.getAbilities().mayfly);
         }

@@ -26,19 +26,25 @@ public class HunterVoicePlugin implements VoicechatPlugin {
         VoicechatConnection sender = e.getSenderConnection();
         if (sender == null || api == null) return;
 
-        UUID hunterId = sender.getPlayer().getUuid();
-        if (!HunterManager.isHunter(hunterId)) return;
+        UUID senderId = sender.getPlayer().getUuid();
 
-        if (HunterManager.appearsToEveryone(hunterId)) return;
+        // Victim is muted while someone else drives their body
+        if (HunterPossession.isPossessed(senderId)) { e.cancel(); return; }
 
-        e.cancel();                                   // no proximity broadcast
-        UUID target = HunterManager.chosenFor(hunterId);
-        if (target == null) return;                   // invisible = silent
+        if (!HunterManager.isHunter(senderId)) return;
+
+        // Hunter speaks normally from the body's position (same coordinates as the victim)
+        if (HunterPossession.isPossessing(senderId)) return;
+
+        if (HunterManager.appearsToEveryone(senderId)) return;
+
+        e.cancel();
+        UUID target = HunterManager.chosenFor(senderId);
+        if (target == null) return;
 
         VoicechatConnection tc = api.getConnectionOf(target);
         if (tc != null) {
-            api.sendStaticSoundPacketTo(tc,
-                e.getPacket().staticSoundPacketBuilder().build());
+            api.sendStaticSoundPacketTo(tc, e.getPacket().staticSoundPacketBuilder().build());
         }
     }
 }

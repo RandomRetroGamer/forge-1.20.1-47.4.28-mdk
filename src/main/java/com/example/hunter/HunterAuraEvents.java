@@ -40,6 +40,11 @@ public final class HunterAuraEvents {
             return;
         }
 
+        if (HunterPossession.isPossessing(playerId)) {
+            if (LAST_TRAIL_POSITIONS.containsKey(playerId)) clearTrail(player);
+            return;
+        }
+
         ServerLevel level = player.serverLevel();
         if (player.tickCount % 4 == 0) {
             spawnHunterParticles(player, level);

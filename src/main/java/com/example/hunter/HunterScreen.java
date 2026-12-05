@@ -18,6 +18,8 @@ public class HunterScreen extends Screen {
     private final int points;
     private int firstVisiblePlayer;
 
+    private boolean possessMode;
+
     public HunterScreen(List<HunterNetwork.PlayerOption> players, UUID chosen,
             boolean visibleToEveryone, int points) {
         super(Component.literal("Hunter visibility"));
@@ -64,6 +66,12 @@ public class HunterScreen extends Screen {
             left + 16 + (timeButtonWidth + timeButtonGap) * 3, timeButtonY, timeButtonWidth);
         addRenderableWidget(Button.builder(Component.literal("Close"), button -> onClose())
             .bounds(left + panelWidth() - 76, top + panelHeight() - 28, 60, 20).build());
+        addRenderableWidget(Button.builder(
+                Component.literal(possessMode
+                    ? "Click: take over (" + HunterPossession.COST + " pts)"
+                    : "Click: set visibility"),
+                button -> { possessMode = !possessMode; rebuildWidgets(); }
+            ).bounds(left + panelWidth() - 176, top + 145, 160, 20).build());
     }
 
     @Override
@@ -82,7 +90,8 @@ public class HunterScreen extends Screen {
         graphics.drawCenteredString(font, currentSetting(), width / 2, top + 34, 0xFFB7C8D8);
         graphics.drawCenteredString(font, "Anger: " + points, width / 2, top + 46, 0xFFE8A04A);
         graphics.drawString(font, "Set time (5 anger points each)", left + 16, top + 108, 0xFFE0E8F0);
-        graphics.drawString(font, "Choose who can see you", left + 16, top + 151, 0xFFE0E8F0);
+        graphics.drawString(font, possessMode ? "Choose a body to take over" : "Choose who can see you",
+            left + 16, top + 151, 0xFFE0E8F0);
 
         int rowTop = listTop();
         int rowBottom = listBottom();
@@ -157,7 +166,8 @@ public class HunterScreen extends Screen {
             int row = (int) (mouseY - rowTop) / ROW_HEIGHT;
             int playerIndex = firstVisiblePlayer + row;
             if (row < visibleRowCount() && playerIndex < players.size()) {
-                choose(HunterNetwork.MODE_PLAYER, players.get(playerIndex).id());
+                choose(possessMode ? HunterNetwork.MODE_POSSESS : HunterNetwork.MODE_PLAYER,
+                    players.get(playerIndex).id());
                 return true;
             }
         }

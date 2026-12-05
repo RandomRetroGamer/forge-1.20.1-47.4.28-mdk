@@ -28,6 +28,8 @@ public final class HunterNetwork {
     static final int MODE_SET_NOON = 5;
     static final int MODE_SET_DUSK = 6;
     static final int MODE_SET_MIDNIGHT = 7;
+
+    static final int MODE_POSSESS = 4;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         ResourceLocation.fromNamespaceAndPath("hunter", "main"),
         () -> PROTOCOL_VERSION,
@@ -191,6 +193,19 @@ public final class HunterNetwork {
                         "Not enough anger points (need " + HunterManager.SET_TIME_COST + ")."
                     ));
                 }
+            } else if (mode == MODE_POSSESS && target != null) {
+                ServerPlayer selected = hunter.server.getPlayerList().getPlayer(target);
+                if (selected == null) {
+                    hunter.sendSystemMessage(Component.literal("That player is no longer available."));
+                    return;
+                }
+                String error = HunterPossession.start(hunter, selected);
+                if (error != null) {
+                    hunter.sendSystemMessage(Component.literal(error));
+                    return;
+                }
+                hunter.sendSystemMessage(Component.literal(
+                    "You now control " + selected.getGameProfile().getName() + ". /hunter release to leave."));
             } else {
                 hunter.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                     "That visibility option is invalid."
