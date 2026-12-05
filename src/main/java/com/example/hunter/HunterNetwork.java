@@ -24,6 +24,10 @@ public final class HunterNetwork {
     static final int MODE_EVERYONE = 1;
     static final int MODE_PLAYER = 2;
     static final int MODE_BLIND_NEAREST = 3;
+    static final int MODE_SET_DAWN = 4;
+    static final int MODE_SET_NOON = 5;
+    static final int MODE_SET_DUSK = 6;
+    static final int MODE_SET_MIDNIGHT = 7;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         ResourceLocation.fromNamespaceAndPath("hunter", "main"),
         () -> PROTOCOL_VERSION,
@@ -176,11 +180,42 @@ public final class HunterNetwork {
                 hunter.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                     "You blinded " + blinded.getGameProfile().getName() + " for 2.5 seconds."
                 ));
+            } else if (target == null && timeOfDay(mode) >= 0) {
+                if (HunterManager.setWorldTimeOfDay(hunter, timeOfDay(mode))) {
+                    hunter.sendSystemMessage(Component.literal(
+                        "You set the time to " + timeName(mode) + " for "
+                            + HunterManager.SET_TIME_COST + " anger points."
+                    ));
+                } else {
+                    hunter.sendSystemMessage(Component.literal(
+                        "Not enough anger points (need " + HunterManager.SET_TIME_COST + ")."
+                    ));
+                }
             } else {
                 hunter.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                     "That visibility option is invalid."
                 ));
             }
+        }
+
+        private long timeOfDay(int mode) {
+            return switch (mode) {
+                case MODE_SET_DAWN -> 0;
+                case MODE_SET_NOON -> 6_000;
+                case MODE_SET_DUSK -> 12_000;
+                case MODE_SET_MIDNIGHT -> 18_000;
+                default -> -1;
+            };
+        }
+
+        private String timeName(int mode) {
+            return switch (mode) {
+                case MODE_SET_DAWN -> "dawn";
+                case MODE_SET_NOON -> "noon";
+                case MODE_SET_DUSK -> "dusk";
+                case MODE_SET_MIDNIGHT -> "midnight";
+                default -> throw new IllegalArgumentException("Unknown time mode: " + mode);
+            };
         }
     }
 

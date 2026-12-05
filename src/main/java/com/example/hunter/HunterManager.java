@@ -98,6 +98,23 @@ public class HunterManager {
     }
 
     public static final int BLIND_COST = 5;
+    public static final int SET_TIME_COST = 5;
+
+    public static boolean setWorldTimeOfDay(ServerPlayer hunter, long timeOfDay) {
+        if (timeOfDay < 0 || timeOfDay >= 24_000) {
+            throw new IllegalArgumentException("Time of day must be between 0 and 23999.");
+        }
+
+        AngerData anger = AngerData.get(hunter.server);
+        if (!anger.trySpend(SET_TIME_COST)) {
+            return false;
+        }
+
+        long currentDayTime = hunter.server.overworld().getDayTime();
+        long currentDayStart = currentDayTime - Math.floorMod(currentDayTime, 24_000L);
+        hunter.server.overworld().setDayTime(currentDayStart + timeOfDay);
+        return true;
+    }
 
     public static ServerPlayer blindNearestPlayer(ServerPlayer hunter) {
         ServerPlayer target = hunter.serverLevel().players().stream()

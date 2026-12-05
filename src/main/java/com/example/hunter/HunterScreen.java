@@ -10,7 +10,7 @@ import net.minecraft.network.chat.Component;
 
 public class HunterScreen extends Screen {
     private static final int PANEL_WIDTH = 420;
-    private static final int PANEL_HEIGHT = 340;
+    private static final int PANEL_HEIGHT = 380;
     private static final int ROW_HEIGHT = 24;
     private final List<HunterNetwork.PlayerOption> players;
     private final UUID chosen;
@@ -51,6 +51,17 @@ public class HunterScreen extends Screen {
         ).bounds(left + 16, top + 82, panelWidth() - 32, 20).build();
         blindButton.active = points >= HunterManager.BLIND_COST;
         addRenderableWidget(blindButton);
+        int timeButtonY = top + 121;
+        int timeButtonGap = 4;
+        int timeButtonWidth = (panelWidth() - 32 - timeButtonGap * 3) / 4;
+        addTimeButton("Dawn", HunterNetwork.MODE_SET_DAWN, left + 16,
+            timeButtonY, timeButtonWidth);
+        addTimeButton("Noon", HunterNetwork.MODE_SET_NOON,
+            left + 16 + timeButtonWidth + timeButtonGap, timeButtonY, timeButtonWidth);
+        addTimeButton("Dusk", HunterNetwork.MODE_SET_DUSK,
+            left + 16 + (timeButtonWidth + timeButtonGap) * 2, timeButtonY, timeButtonWidth);
+        addTimeButton("Midnight", HunterNetwork.MODE_SET_MIDNIGHT,
+            left + 16 + (timeButtonWidth + timeButtonGap) * 3, timeButtonY, timeButtonWidth);
         addRenderableWidget(Button.builder(Component.literal("Close"), button -> onClose())
             .bounds(left + panelWidth() - 76, top + panelHeight() - 28, 60, 20).build());
     }
@@ -70,7 +81,8 @@ public class HunterScreen extends Screen {
         graphics.drawCenteredString(font, title, width / 2, top + 13, 0xFFFFFFFF);
         graphics.drawCenteredString(font, currentSetting(), width / 2, top + 34, 0xFFB7C8D8);
         graphics.drawCenteredString(font, "Anger: " + points, width / 2, top + 46, 0xFFE8A04A);
-        graphics.drawString(font, "Choose who can see you", left + 16, top + 110, 0xFFE0E8F0);
+        graphics.drawString(font, "Set time (5 anger points each)", left + 16, top + 108, 0xFFE0E8F0);
+        graphics.drawString(font, "Choose who can see you", left + 16, top + 151, 0xFFE0E8F0);
 
         int rowTop = listTop();
         int rowBottom = listBottom();
@@ -129,6 +141,13 @@ public class HunterScreen extends Screen {
         onClose();
     }
 
+    private void addTimeButton(String label, int mode, int x, int y, int buttonWidth) {
+        Button button = Button.builder(Component.literal(label), clicked -> choose(mode, null))
+            .bounds(x, y, buttonWidth, 20).build();
+        button.active = points >= HunterManager.SET_TIME_COST;
+        addRenderableWidget(button);
+    }
+
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         int rowTop = listTop();
@@ -178,7 +197,7 @@ public class HunterScreen extends Screen {
     }
 
     private int listTop() {
-        return panelTop() + 132;
+        return panelTop() + 168;
     }
 
     private int listBottom() {

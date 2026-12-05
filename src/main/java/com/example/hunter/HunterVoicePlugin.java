@@ -29,6 +29,8 @@ public class HunterVoicePlugin implements VoicechatPlugin {
         UUID hunterId = sender.getPlayer().getUuid();
         if (!HunterManager.isHunter(hunterId)) return;
 
+        if (HunterManager.appearsToEveryone(hunterId)) return;
+
         e.cancel();                                   // no proximity broadcast
         UUID target = HunterManager.chosenFor(hunterId);
         if (target == null) return;                   // invisible = silent

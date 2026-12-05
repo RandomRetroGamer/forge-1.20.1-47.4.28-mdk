@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.example.hunter.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "mixins.hunter.refmap.json",
+  "mixins": [
+    "TrackedEntityMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

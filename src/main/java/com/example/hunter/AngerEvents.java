@@ -4,8 +4,11 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -42,6 +45,26 @@ public final class AngerEvents {
             return;
         }
         AngerData.get(killer.server).add(points);
+    }
+
+    @SubscribeEvent
+    public static void onItemSmelted(PlayerEvent.ItemSmeltedEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)
+                || player.level().isClientSide
+                || player instanceof FakePlayer
+                || HunterManager.isHunter(player.getUUID())) {
+            return;
+        }
+
+        ItemStack smelted = event.getSmelting();
+        if (smelted.is(Items.IRON_INGOT)
+                || smelted.is(Items.GOLD_INGOT)
+                || smelted.is(Items.COPPER_INGOT)
+                || smelted.is(Items.NETHERITE_SCRAP)) {
+            AngerData.get(player.server).addSmeltedOres(smelted.getCount());
+        } else if (smelted.getItem().isEdible()) {
+            AngerData.get(player.server).addCookedFood(smelted.getCount());
+        }
     }
 
     private AngerEvents() {
