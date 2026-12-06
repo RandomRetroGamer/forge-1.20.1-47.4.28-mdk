@@ -29,7 +29,9 @@ public final class HunterNetwork {
     static final int MODE_SET_DUSK = 6;
     static final int MODE_SET_MIDNIGHT = 7;
 
-    static final int MODE_POSSESS = 4;
+    static final int MODE_POSSESS = 8;
+    static final int MODE_DELETE_CHUNK = 9;
+    static final int MODE_LIGHTNING = 10;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         ResourceLocation.fromNamespaceAndPath("hunter", "main"),
         () -> PROTOCOL_VERSION,
@@ -206,6 +208,30 @@ public final class HunterNetwork {
                 }
                 hunter.sendSystemMessage(Component.literal(
                     "You now control " + selected.getGameProfile().getName() + ". /hunter release to leave."));
+            } else if (mode == MODE_DELETE_CHUNK && target == null) {
+                if (HunterManager.deleteCurrentChunk(hunter)) {
+                    hunter.sendSystemMessage(Component.literal(
+                        "Deleted the chunk you were standing in for "
+                            + HunterManager.DELETE_CHUNK_COST + " anger points."));
+                } else {
+                    hunter.sendSystemMessage(Component.literal(
+                        "Not enough anger points (need " + HunterManager.DELETE_CHUNK_COST + ")."));
+                }
+            } else if (mode == MODE_LIGHTNING && target != null) {
+                ServerPlayer selected = hunter.server.getPlayerList().getPlayer(target);
+                if (selected == null || selected == hunter
+                        || !selected.isAlive() || selected.isSpectator()) {
+                    hunter.sendSystemMessage(Component.literal("That player is no longer available."));
+                    return;
+                }
+                if (HunterManager.strikeLightning(hunter, selected)) {
+                    hunter.sendSystemMessage(Component.literal(
+                        "Lightning struck " + selected.getGameProfile().getName() + " for "
+                            + HunterManager.LIGHTNING_COST + " anger points."));
+                } else {
+                    hunter.sendSystemMessage(Component.literal(
+                        "Not enough anger points (need " + HunterManager.LIGHTNING_COST + ")."));
+                }
             } else {
                 hunter.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                     "That visibility option is invalid."

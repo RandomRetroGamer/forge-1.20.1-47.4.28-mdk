@@ -19,6 +19,8 @@ public class HunterScreen extends Screen {
     private int firstVisiblePlayer;
 
     private boolean possessMode;
+    private boolean worldMode;
+    private boolean lightningMode;
 
     public HunterScreen(List<HunterNetwork.PlayerOption> players, UUID chosen,
             boolean visibleToEveryone, int points) {
@@ -33,6 +35,23 @@ public class HunterScreen extends Screen {
     protected void init() {
         int left = panelLeft();
         int top = panelTop();
+
+        if (worldMode) {
+            Button deleteChunkButton = Button.builder(
+                Component.literal("Delete current chunk (100 pts)"),
+                button -> choose(HunterNetwork.MODE_DELETE_CHUNK, null)
+            ).bounds(left + 16, top + 70, panelWidth() - 32, 20).build();
+            deleteChunkButton.active = points >= HunterManager.DELETE_CHUNK_COST;
+            addRenderableWidget(deleteChunkButton);
+            Button lightningButton = Button.builder(
+                Component.literal(lightningMode
+                    ? "Choose a player below"
+                    : "Strike player with lightning (50 pts)"),
+                button -> { lightningMode = !lightningMode; rebuildWidgets(); }
+            ).bounds(left + 16, top + 96, panelWidth() - 32, 20).build();
+            lightningButton.active = points >= HunterManager.LIGHTNING_COST;
+            addRenderableWidget(lightningButton);
+        } else {
         int buttonWidth = (panelWidth() - 48) / 2;
         int buttonY = top + 56;
 
@@ -64,14 +83,19 @@ public class HunterScreen extends Screen {
             left + 16 + (timeButtonWidth + timeButtonGap) * 2, timeButtonY, timeButtonWidth);
         addTimeButton("Midnight", HunterNetwork.MODE_SET_MIDNIGHT,
             left + 16 + (timeButtonWidth + timeButtonGap) * 3, timeButtonY, timeButtonWidth);
-        addRenderableWidget(Button.builder(Component.literal("Close"), button -> onClose())
-            .bounds(left + panelWidth() - 76, top + panelHeight() - 28, 60, 20).build());
         addRenderableWidget(Button.builder(
                 Component.literal(possessMode
                     ? "Click: take over (" + HunterPossession.COST + " pts)"
                     : "Click: set visibility"),
                 button -> { possessMode = !possessMode; rebuildWidgets(); }
             ).bounds(left + panelWidth() - 176, top + 145, 160, 20).build());
+        }
+        addRenderableWidget(Button.builder(
+                Component.literal(worldMode ? "Back to hunter abilities" : "World abilities"),
+                button -> { worldMode = !worldMode; rebuildWidgets(); }
+            ).bounds(left + 16, top + panelHeight() - 28, 180, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Close"), button -> onClose())
+            .bounds(left + panelWidth() - 76, top + panelHeight() - 28, 60, 20).build());
     }
 
     @Override
@@ -89,43 +113,58 @@ public class HunterScreen extends Screen {
         graphics.drawCenteredString(font, title, width / 2, top + 13, 0xFFFFFFFF);
         graphics.drawCenteredString(font, currentSetting(), width / 2, top + 34, 0xFFB7C8D8);
         graphics.drawCenteredString(font, "Anger: " + points, width / 2, top + 46, 0xFFE8A04A);
-        graphics.drawString(font, "Set time (5 anger points each)", left + 16, top + 108, 0xFFE0E8F0);
-        graphics.drawString(font, possessMode ? "Choose a body to take over" : "Choose who can see you",
-            left + 16, top + 151, 0xFFE0E8F0);
-
-        int rowTop = listTop();
-        int rowBottom = listBottom();
-        graphics.fill(left + 14, rowTop - 2, right - 14, rowBottom, 0xFF0D121B);
-
-        int rowCount = visibleRowCount();
-        if (players.isEmpty()) {
-            graphics.drawCenteredString(font, "No other players are online", width / 2,
-                rowTop + 10, 0xFF9BAAB9);
-        } else {
-            for (int row = 0; row < rowCount; row++) {
-                int playerIndex = firstVisiblePlayer + row;
-                if (playerIndex >= players.size()) {
-                    break;
-                }
-                HunterNetwork.PlayerOption player = players.get(playerIndex);
-                int y = rowTop + row * ROW_HEIGHT;
-                boolean selected = player.id().equals(chosen);
-                boolean hovered = mouseX >= left + 18 && mouseX <= right - 18
-                    && mouseY >= y && mouseY < y + ROW_HEIGHT - 2;
-                int color = selected ? 0xFF24493E : hovered ? 0xFF283749 : 0xFF1A2431;
-                graphics.fill(left + 18, y, right - 18, y + ROW_HEIGHT - 2, color);
-                String label = selected ? player.name() + "  [current]" : player.name();
-                graphics.drawString(font, label, left + 28, y + 6,
-                    selected ? 0xFF8FE0B3 : 0xFFE0E8F0);
-                graphics.drawString(font, ">", right - 34, y + 5, 0xFF7F9AAF);
+        if (worldMode) {
+            graphics.drawString(font, "World abilities", left + 16, top + 132, 0xFFE0E8F0);
+            if (lightningMode) {
+                graphics.drawString(font, "Choose a player to strike with lightning.",
+                    left + 16, top + 156, 0xFFB7C8D8);
+            } else {
+                graphics.drawString(font, "Clears every block and non-player entity in your current chunk.",
+                    left + 16, top + 156, 0xFFB7C8D8);
+                graphics.drawString(font, "Players are preserved; the chunk remains empty afterward.",
+                    left + 16, top + 172, 0xFFB7C8D8);
             }
+        } else {
+            graphics.drawString(font, "Set time (5 anger points each)", left + 16, top + 108, 0xFFE0E8F0);
+            graphics.drawString(font, possessMode ? "Choose a body to take over" : "Choose who can see you",
+                left + 16, top + 151, 0xFFE0E8F0);
         }
 
-        if (firstVisiblePlayer > 0) {
-            graphics.drawCenteredString(font, "^", right - 24, rowTop + 2, 0xFF9BAAB9);
-        }
-        if (firstVisiblePlayer + rowCount < players.size()) {
-            graphics.drawCenteredString(font, "v", right - 24, rowBottom - 12, 0xFF9BAAB9);
+        if (!worldMode || lightningMode) {
+            int rowTop = listTop();
+            int rowBottom = listBottom();
+            graphics.fill(left + 14, rowTop - 2, right - 14, rowBottom, 0xFF0D121B);
+
+            int rowCount = visibleRowCount();
+            if (players.isEmpty()) {
+                graphics.drawCenteredString(font, "No other players are online", width / 2,
+                    rowTop + 10, 0xFF9BAAB9);
+            } else {
+                for (int row = 0; row < rowCount; row++) {
+                    int playerIndex = firstVisiblePlayer + row;
+                    if (playerIndex >= players.size()) {
+                        break;
+                    }
+                    HunterNetwork.PlayerOption player = players.get(playerIndex);
+                    int y = rowTop + row * ROW_HEIGHT;
+                    boolean selected = !lightningMode && player.id().equals(chosen);
+                    boolean hovered = mouseX >= left + 18 && mouseX <= right - 18
+                        && mouseY >= y && mouseY < y + ROW_HEIGHT - 2;
+                    int color = selected ? 0xFF24493E : hovered ? 0xFF283749 : 0xFF1A2431;
+                    graphics.fill(left + 18, y, right - 18, y + ROW_HEIGHT - 2, color);
+                    String label = selected ? player.name() + "  [current]" : player.name();
+                    graphics.drawString(font, label, left + 28, y + 6,
+                        selected ? 0xFF8FE0B3 : 0xFFE0E8F0);
+                    graphics.drawString(font, ">", right - 34, y + 5, 0xFF7F9AAF);
+                }
+            }
+
+            if (firstVisiblePlayer > 0) {
+                graphics.drawCenteredString(font, "^", right - 24, rowTop + 2, 0xFF9BAAB9);
+            }
+            if (firstVisiblePlayer + rowCount < players.size()) {
+                graphics.drawCenteredString(font, "v", right - 24, rowBottom - 12, 0xFF9BAAB9);
+            }
         }
 
         super.render(graphics, mouseX, mouseY, partialTick);
@@ -159,6 +198,24 @@ public class HunterScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (worldMode) {
+            if (!lightningMode) {
+                return super.mouseClicked(mouseX, mouseY, button);
+            }
+            int rowTop = listTop();
+            int rowBottom = listBottom();
+            if (button == 0 && mouseX >= panelLeft() + 18
+                    && mouseX <= panelLeft() + panelWidth() - 18
+                    && mouseY >= rowTop && mouseY < rowBottom) {
+                int row = (int) (mouseY - rowTop) / ROW_HEIGHT;
+                int playerIndex = firstVisiblePlayer + row;
+                if (row < visibleRowCount() && playerIndex < players.size()) {
+                    choose(HunterNetwork.MODE_LIGHTNING, players.get(playerIndex).id());
+                    return true;
+                }
+            }
+            return super.mouseClicked(mouseX, mouseY, button);
+        }
         int rowTop = listTop();
         int rowBottom = listBottom();
         if (button == 0 && mouseX >= panelLeft() + 18 && mouseX <= panelLeft() + panelWidth() - 18
@@ -176,7 +233,8 @@ public class HunterScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
-        if (mouseX >= panelLeft() && mouseX <= panelLeft() + panelWidth()
+        if ((!worldMode || lightningMode) && mouseX >= panelLeft()
+                && mouseX <= panelLeft() + panelWidth()
                 && mouseY >= listTop() && mouseY <= listBottom() && players.size() > visibleRowCount()) {
             int maxOffset = players.size() - visibleRowCount();
             firstVisiblePlayer = Math.max(0, Math.min(maxOffset,

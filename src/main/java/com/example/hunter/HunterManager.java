@@ -14,6 +14,13 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LightningBolt;
+import net.minecraft.world.level.ChunkPos;
 
 public class HunterManager {
     private static final String HUNTER_DATA_KEY = "hunter:is_hunter";
@@ -100,6 +107,65 @@ public class HunterManager {
 
     public static final int BLIND_COST = 5;
     public static final int SET_TIME_COST = 5;
+    public static final int LIGHTNING_COST = 50;
+    public static final int DELETE_CHUNK_COST = 100;
+
+    public static boolean strikeLightning(ServerPlayer hunter, ServerPlayer target) {
+        if (target == null || target == hunter || !target.isAlive() || target.isSpectator()) {
+            return false;
+        }
+
+        AngerData anger = AngerData.get(hunter.server);
+        if (!anger.trySpend(LIGHTNING_COST)) {
+            return false;
+        }
+
+        LightningBolt lightning = EntityType.LIGHTNING_BOLT.create(target.serverLevel());
+        if (lightning == null) {
+            anger.add(LIGHTNING_COST);
+            return false;
+        }
+        lightning.moveTo(target.getX(), target.getY(), target.getZ());
+        lightning.setCause(hunter);
+        target.serverLevel().addFreshEntity(lightning);
+        return true;
+    }
+
+    /** Clears the chunk containing the hunter, without removing players. */
+    public static boolean deleteCurrentChunk(ServerPlayer hunter) {
+        AngerData anger = AngerData.get(hunter.server);
+        if (!anger.trySpend(DELETE_CHUNK_COST)) {
+            return false;
+        }
+
+        var level = hunter.serverLevel();
+        ChunkPos chunkPos = hunter.chunkPosition();
+        LevelChunk chunk = level.getChunk(chunkPos.x, chunkPos.z);
+        int minX = chunkPos.getMinBlockX();
+        int minZ = chunkPos.getMinBlockZ();
+        int minY = level.getMinBuildHeight();
+        int maxY = level.getMaxBuildHeight();
+        BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
+
+        for (int x = minX; x < minX + 16; x++) {
+            for (int z = minZ; z < minZ + 16; z++) {
+                for (int y = minY; y < maxY; y++) {
+                    blockPos.set(x, y, z);
+                    if (!level.getBlockState(blockPos).isAir()) {
+                        level.setBlock(blockPos, Blocks.AIR.defaultBlockState(), 3);
+                    }
+                }
+            }
+        }
+
+        AABB chunkBounds = new AABB(minX, minY, minZ, minX + 16, maxY, minZ + 16);
+        for (Entity entity : level.getEntities((Entity) null, chunkBounds,
+                entity -> !(entity instanceof ServerPlayer))) {
+            entity.discard();
+        }
+        chunk.setUnsaved(true);
+        return true;
+    }
 
     public static boolean setWorldTimeOfDay(ServerPlayer hunter, long timeOfDay) {
         if (timeOfDay < 0 || timeOfDay >= 24_000) {

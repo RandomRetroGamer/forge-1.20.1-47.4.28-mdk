@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -21,8 +22,9 @@ public final class HunterPossession {
     public static final int COST = 50;
     public static final int MAX_TICKS = 20 * 30;
 
-    private static final Map<UUID, Session> BY_HUNTER = new HashMap<>();
-    private static final Map<UUID, UUID> HUNTER_BY_VICTIM = new HashMap<>();
+    // Voice-chat callbacks may run independently of the Minecraft server tick.
+    private static final Map<UUID, Session> BY_HUNTER = new ConcurrentHashMap<>();
+    private static final Map<UUID, UUID> HUNTER_BY_VICTIM = new ConcurrentHashMap<>();
 
     public static boolean isPossessing(UUID hunter) { return BY_HUNTER.containsKey(hunter); }
     public static boolean isPossessed(UUID victim) { return HUNTER_BY_VICTIM.containsKey(victim); }

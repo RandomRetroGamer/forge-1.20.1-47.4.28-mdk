@@ -24,12 +24,19 @@ public class HunterVoicePlugin implements VoicechatPlugin {
 
     private void onMic(MicrophonePacketEvent e) {
         VoicechatConnection sender = e.getSenderConnection();
-        if (sender == null || api == null) return;
+        if (sender == null) return;
 
         UUID senderId = sender.getPlayer().getUuid();
 
         // Victim is muted while someone else drives their body
-        if (HunterPossession.isPossessed(senderId)) { e.cancel(); return; }
+        // This must happen before checking the API reference: cancellation does not
+        // require the server API and should work during voice-chat initialization too.
+        if (HunterPossession.isPossessed(senderId)) {
+            e.cancel();
+            return;
+        }
+
+        if (api == null) return;
 
         if (!HunterManager.isHunter(senderId)) return;
 
