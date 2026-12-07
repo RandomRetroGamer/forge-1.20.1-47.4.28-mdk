@@ -50,8 +50,11 @@ public final class HunterPossession {
         hunter.getAbilities().mayfly = false;   // a flying body would give it away
         hunter.getAbilities().flying = false;
         hunter.onUpdateAbilities();
-        HunterManager.retrack(hunter);          // now hidden from everyone
-        HunterManager.retrack(victim);          // victim's body is hidden from the hunter
+        // Refresh tracking through the normal visibility rules.  Removing the
+        // hunter entity globally also removes the local player entity from the
+        // controlling client's view, which leaves the camera in the void.
+        HunterManager.retrack(hunter);          // hidden from everyone except the hunter
+        HunterManager.retrack(victim);          // hidden from the hunter only
         return null;
     }
 
@@ -66,11 +69,11 @@ public final class HunterPossession {
         ServerPlayer hunter = server.getPlayerList().getPlayer(hunterId);
         if (hunter != null) {
             HunterManager.enableHunterFlight(hunter);
-            HunterManager.retrack(hunter);      // back to the normal visibility rules
+            HunterManager.retrack(hunter); // back to the normal visibility rules
         }
         ServerPlayer victim = server.getPlayerList().getPlayer(session.victimId);
         if (victim != null) {
-            HunterManager.retrack(victim);      // the hunter can see the victim again
+            HunterManager.retrack(victim); // the hunter can see the victim again
         }
         return true;
     }
@@ -93,8 +96,16 @@ public final class HunterPossession {
     }
 
     private static void mirror(ServerPlayer hunter, ServerPlayer victim) {
-        victim.connection.teleport(hunter.getX(), hunter.getY(), hunter.getZ(),
-            hunter.getYRot(), hunter.getXRot());
+        double dx = victim.getX() - hunter.getX();
+        double dy = victim.getY() - hunter.getY();
+        double dz = victim.getZ() - hunter.getZ();
+        float yawDifference = Math.abs(victim.getYRot() - hunter.getYRot());
+        float pitchDifference = Math.abs(victim.getXRot() - hunter.getXRot());
+        if (dx * dx + dy * dy + dz * dz > 0.0625
+                || yawDifference > 1.0F || pitchDifference > 1.0F) {
+            victim.connection.teleport(hunter.getX(), hunter.getY(), hunter.getZ(),
+                hunter.getYRot(), hunter.getXRot());
+        }
         victim.setYHeadRot(hunter.getYHeadRot());
         victim.setYBodyRot(hunter.yBodyRot);
         victim.setShiftKeyDown(hunter.isShiftKeyDown());

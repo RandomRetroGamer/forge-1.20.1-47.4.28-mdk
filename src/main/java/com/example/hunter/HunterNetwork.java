@@ -32,6 +32,8 @@ public final class HunterNetwork {
     static final int MODE_POSSESS = 8;
     static final int MODE_DELETE_CHUNK = 9;
     static final int MODE_LIGHTNING = 10;
+    static final int MODE_TOGGLE_AURA = 11;
+    static final int MODE_TOGGLE_STARE_AURA = 12;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         ResourceLocation.fromNamespaceAndPath("hunter", "main"),
         () -> PROTOCOL_VERSION,
@@ -50,6 +52,21 @@ public final class HunterNetwork {
             .decoder(MenuActionPacket::decode)
             .consumerMainThread(MenuActionPacket::handle)
             .add();
+        CHANNEL.messageBuilder(AuraStatePacket.class, 2, NetworkDirection.PLAY_TO_CLIENT)
+            .encoder(AuraStatePacket::encode)
+            .decoder(AuraStatePacket::decode)
+            .consumerMainThread(AuraStatePacket::handle)
+            .add();
+        CHANNEL.messageBuilder(FogStatePacket.class, 3, NetworkDirection.PLAY_TO_CLIENT)
+            .encoder(FogStatePacket::encode)
+            .decoder(FogStatePacket::decode)
+            .consumerMainThread(FogStatePacket::handle)
+            .add();
+        CHANNEL.messageBuilder(StareStatePacket.class, 4, NetworkDirection.PLAY_TO_CLIENT)
+            .encoder(StareStatePacket::encode)
+            .decoder(StareStatePacket::decode)
+            .consumerMainThread(StareStatePacket::handle)
+            .add();
     }
 
     public static void openMenu(ServerPlayer hunter) {
@@ -61,8 +78,33 @@ public final class HunterNetwork {
             players,
             HunterManager.chosenFor(hunter.getUUID()),
             HunterManager.appearsToEveryone(hunter.getUUID()),
+            HunterManager.isAuraEnabled(hunter),
+            HunterManager.isStareAuraEnabled(hunter),
             AngerData.get(hunter.server).get()
         ));
+    }
+
+    public static void broadcastAuraState(ServerPlayer hunter) {
+        CHANNEL.send(PacketDistributor.ALL.noArg(), new AuraStatePacket(
+            hunter.getUUID(), HunterManager.isAuraEnabled(hunter)
+        ));
+    }
+
+    public static void sendAuraStatesTo(ServerPlayer viewer) {
+        for (ServerPlayer hunter : viewer.server.getPlayerList().getPlayers()) {
+            if (HunterManager.isHunter(hunter.getUUID()) && HunterManager.isAuraEnabled(hunter)) {
+                CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
+                    new AuraStatePacket(hunter.getUUID(), true));
+            }
+        }
+    }
+
+    public static void sendFogState(ServerPlayer viewer, float intensity) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new FogStatePacket(intensity));
+    }
+
+    public static void sendStareState(ServerPlayer viewer, float intensity) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new StareStatePacket(intensity));
     }
 
     public static void sendMenuAction(int mode, UUID target) {
@@ -73,13 +115,15 @@ public final class HunterNetwork {
     }
 
     private record OpenScreenPacket(List<PlayerOption> players, UUID chosen,
-            boolean visibleToEveryone, int points) {
+            boolean visibleToEveryone, boolean auraEnabled, boolean stareAuraEnabled, int points) {
         private void encode(FriendlyByteBuf buffer) {
             buffer.writeBoolean(chosen != null);
             if (chosen != null) {
                 buffer.writeUUID(chosen);
             }
             buffer.writeBoolean(visibleToEveryone);
+            buffer.writeBoolean(auraEnabled);
+            buffer.writeBoolean(stareAuraEnabled);
             buffer.writeVarInt(players.size());
             for (PlayerOption player : players) {
                 buffer.writeUUID(player.id());
@@ -91,6 +135,8 @@ public final class HunterNetwork {
         private static OpenScreenPacket decode(FriendlyByteBuf buffer) {
             UUID chosen = buffer.readBoolean() ? buffer.readUUID() : null;
             boolean visibleToEveryone = buffer.readBoolean();
+            boolean auraEnabled = buffer.readBoolean();
+            boolean stareAuraEnabled = buffer.readBoolean();
             int playerCount = buffer.readVarInt();
             if (playerCount < 0 || playerCount > 256) {
                 throw new IllegalArgumentException("Invalid hunter menu player count: " + playerCount);
@@ -100,14 +146,74 @@ public final class HunterNetwork {
                 players.add(new PlayerOption(buffer.readUUID(), buffer.readUtf(64)));
             }
             int points = buffer.readVarInt();
-            return new OpenScreenPacket(players, chosen, visibleToEveryone, points);
+            return new OpenScreenPacket(
+                players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points);
         }
 
         private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
             NetworkEvent.Context context = contextSupplier.get();
             context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
                 net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> HunterClient.openHunterScreen(players, chosen, visibleToEveryone, points)
+                () -> () -> HunterClient.openHunterScreen(
+                    players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points)
+            ));
+            context.setPacketHandled(true);
+        }
+    }
+
+    private record AuraStatePacket(UUID hunterId, boolean enabled) {
+        private void encode(FriendlyByteBuf buffer) {
+            buffer.writeUUID(hunterId);
+            buffer.writeBoolean(enabled);
+        }
+
+        private static AuraStatePacket decode(FriendlyByteBuf buffer) {
+            return new AuraStatePacket(buffer.readUUID(), buffer.readBoolean());
+        }
+
+        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
+            NetworkEvent.Context context = contextSupplier.get();
+            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
+                net.minecraftforge.api.distmarker.Dist.CLIENT,
+                () -> () -> HunterClient.setAuraEnabled(hunterId, enabled)
+            ));
+            context.setPacketHandled(true);
+        }
+    }
+
+    private record FogStatePacket(float intensity) {
+        private void encode(FriendlyByteBuf buffer) {
+            buffer.writeFloat(intensity);
+        }
+
+        private static FogStatePacket decode(FriendlyByteBuf buffer) {
+            return new FogStatePacket(buffer.readFloat());
+        }
+
+        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
+            NetworkEvent.Context context = contextSupplier.get();
+            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
+                net.minecraftforge.api.distmarker.Dist.CLIENT,
+                () -> () -> HunterClient.setFogIntensity(intensity)
+            ));
+            context.setPacketHandled(true);
+        }
+    }
+
+    private record StareStatePacket(float intensity) {
+        private void encode(FriendlyByteBuf buffer) {
+            buffer.writeFloat(intensity);
+        }
+
+        private static StareStatePacket decode(FriendlyByteBuf buffer) {
+            return new StareStatePacket(buffer.readFloat());
+        }
+
+        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
+            NetworkEvent.Context context = contextSupplier.get();
+            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
+                net.minecraftforge.api.distmarker.Dist.CLIENT,
+                () -> () -> HunterClient.setStareIntensity(intensity)
             ));
             context.setPacketHandled(true);
         }
@@ -150,11 +256,13 @@ public final class HunterNetwork {
                 hunter.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                     "You are now invisible to everyone."
                 ));
+                hunter.sendSystemMessage(Component.literal("Invisible to everyone"), true);
             } else if (mode == MODE_EVERYONE && target == null) {
                 HunterManager.setVisibleToEveryone(hunter);
                 hunter.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                     "You now appear to everyone."
                 ));
+                hunter.sendSystemMessage(Component.literal("Appearing to everyone"), true);
             } else if (mode == MODE_PLAYER && target != null) {
                 ServerPlayer selected = hunter.server.getPlayerList().getPlayer(target);
                 if (selected == null || selected == hunter) {
@@ -167,6 +275,9 @@ public final class HunterNetwork {
                 hunter.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                     "You now appear to " + selected.getGameProfile().getName() + " only."
                 ));
+                hunter.sendSystemMessage(Component.literal(
+                    "Appearing to " + selected.getGameProfile().getName()
+                ), true);
             } else if (mode == MODE_BLIND_NEAREST && target == null) {
                 if (AngerData.get(hunter.server).get() < HunterManager.BLIND_COST) {
                     hunter.sendSystemMessage(Component.literal(
@@ -232,6 +343,19 @@ public final class HunterNetwork {
                     hunter.sendSystemMessage(Component.literal(
                         "Not enough anger points (need " + HunterManager.LIGHTNING_COST + ")."));
                 }
+            } else if (mode == MODE_TOGGLE_AURA && target == null) {
+                boolean enabled = !HunterManager.isAuraEnabled(hunter);
+                HunterManager.setAuraEnabled(hunter, enabled);
+                broadcastAuraState(hunter);
+                hunter.sendSystemMessage(Component.literal(
+                    enabled ? "Hunter aura fog enabled." : "Hunter aura fog disabled."
+                ));
+            } else if (mode == MODE_TOGGLE_STARE_AURA && target == null) {
+                boolean enabled = !HunterManager.isStareAuraEnabled(hunter);
+                HunterManager.setStareAuraEnabled(hunter, enabled);
+                hunter.sendSystemMessage(Component.literal(
+                    enabled ? "Stare aura enabled." : "Stare aura disabled."
+                ));
             } else {
                 hunter.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                     "That visibility option is invalid."

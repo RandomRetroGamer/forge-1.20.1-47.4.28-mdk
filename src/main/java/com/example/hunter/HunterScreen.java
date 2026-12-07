@@ -15,19 +15,24 @@ public class HunterScreen extends Screen {
     private final List<HunterNetwork.PlayerOption> players;
     private final UUID chosen;
     private final boolean visibleToEveryone;
+    private final boolean auraEnabled;
+    private final boolean stareAuraEnabled;
     private final int points;
     private int firstVisiblePlayer;
 
     private boolean possessMode;
     private boolean worldMode;
+    private boolean auraMode;
     private boolean lightningMode;
 
     public HunterScreen(List<HunterNetwork.PlayerOption> players, UUID chosen,
-            boolean visibleToEveryone, int points) {
+            boolean visibleToEveryone, boolean auraEnabled, boolean stareAuraEnabled, int points) {
         super(Component.literal("Hunter visibility"));
         this.players = List.copyOf(players);
         this.chosen = chosen;
         this.visibleToEveryone = visibleToEveryone;
+        this.auraEnabled = auraEnabled;
+        this.stareAuraEnabled = stareAuraEnabled;
         this.points = points;
     }
 
@@ -36,7 +41,16 @@ public class HunterScreen extends Screen {
         int left = panelLeft();
         int top = panelTop();
 
-        if (worldMode) {
+        if (auraMode) {
+            addRenderableWidget(Button.builder(
+                Component.literal(auraEnabled ? "Aura fog: ON" : "Aura fog: OFF"),
+                button -> choose(HunterNetwork.MODE_TOGGLE_AURA, null)
+            ).bounds(left + 16, top + 70, panelWidth() - 32, 20).build());
+            addRenderableWidget(Button.builder(
+                Component.literal(stareAuraEnabled ? "Stare curse: ON" : "Stare curse: OFF"),
+                button -> choose(HunterNetwork.MODE_TOGGLE_STARE_AURA, null)
+            ).bounds(left + 16, top + 96, panelWidth() - 32, 20).build());
+        } else if (worldMode) {
             Button deleteChunkButton = Button.builder(
                 Component.literal("Delete current chunk (100 pts)"),
                 button -> choose(HunterNetwork.MODE_DELETE_CHUNK, null)
@@ -92,8 +106,12 @@ public class HunterScreen extends Screen {
         }
         addRenderableWidget(Button.builder(
                 Component.literal(worldMode ? "Back to hunter abilities" : "World abilities"),
-                button -> { worldMode = !worldMode; rebuildWidgets(); }
+                button -> { worldMode = !worldMode; auraMode = false; rebuildWidgets(); }
             ).bounds(left + 16, top + panelHeight() - 28, 180, 20).build());
+        addRenderableWidget(Button.builder(
+                Component.literal(auraMode ? "Back to hunter abilities" : "Aura"),
+                button -> { auraMode = !auraMode; worldMode = false; rebuildWidgets(); }
+            ).bounds(left + 202, top + panelHeight() - 28, 90, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Close"), button -> onClose())
             .bounds(left + panelWidth() - 76, top + panelHeight() - 28, 60, 20).build());
     }
@@ -113,7 +131,15 @@ public class HunterScreen extends Screen {
         graphics.drawCenteredString(font, title, width / 2, top + 13, 0xFFFFFFFF);
         graphics.drawCenteredString(font, currentSetting(), width / 2, top + 34, 0xFFB7C8D8);
         graphics.drawCenteredString(font, "Anger: " + points, width / 2, top + 46, 0xFFE8A04A);
-        if (worldMode) {
+        if (auraMode) {
+            graphics.drawString(font, "Aura fog", left + 16, top + 132, 0xFFE0E8F0);
+            graphics.drawString(font, "Nearby players see stronger fog as they approach you.",
+                left + 16, top + 156, 0xFFB7C8D8);
+            graphics.drawString(font, "Range: 120 blocks. This costs no anger points.",
+                left + 16, top + 172, 0xFFB7C8D8);
+            graphics.drawString(font, "Stare curse: " + (stareAuraEnabled ? "ON" : "OFF"),
+                left + 16, top + 188, 0xFFB7C8D8);
+        } else if (worldMode) {
             graphics.drawString(font, "World abilities", left + 16, top + 132, 0xFFE0E8F0);
             if (lightningMode) {
                 graphics.drawString(font, "Choose a player to strike with lightning.",
@@ -130,7 +156,7 @@ public class HunterScreen extends Screen {
                 left + 16, top + 151, 0xFFE0E8F0);
         }
 
-        if (!worldMode || lightningMode) {
+        if ((!worldMode && !auraMode) || lightningMode) {
             int rowTop = listTop();
             int rowBottom = listBottom();
             graphics.fill(left + 14, rowTop - 2, right - 14, rowBottom, 0xFF0D121B);
@@ -198,6 +224,9 @@ public class HunterScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (auraMode) {
+            return super.mouseClicked(mouseX, mouseY, button);
+        }
         if (worldMode) {
             if (!lightningMode) {
                 return super.mouseClicked(mouseX, mouseY, button);

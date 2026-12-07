@@ -20,8 +20,8 @@ import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid = "hunter", bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class HunterAuraEvents {
-    private static final int TRAIL_PARTICLES_PER_STEP = 24;
-    private static final int TRAIL_SMOKE_PARTICLES_PER_BLOCK = 2;
+    private static final int TRAIL_PARTICLES_PER_STEP = 12;
+    private static final int TRAIL_SMOKE_PARTICLES_PER_BLOCK = 1;
     private static final ParticleOptions BLACK_DUST =
         new BlockParticleOption(ParticleTypes.FALLING_DUST, Blocks.BLACK_CONCRETE.defaultBlockState());
     private static final ParticleOptions TRAIL_SMOKE = ParticleTypes.LARGE_SMOKE;
@@ -67,7 +67,7 @@ public final class HunterAuraEvents {
             if (enteredBlock) {
                 LAST_TRAIL_POSITIONS.put(playerId, new LastTrailPosition(level.dimension(), trailBlock.immutable()));
             }
-            if (enteredBlock || player.tickCount % 10 == 0) {
+            if (enteredBlock) {
                 HunterTrailData trailData = HunterTrailData.get(level);
                 int blockIndex = 0;
                 for (int offsetX = -1; offsetX <= 2; offsetX++) {
@@ -140,7 +140,8 @@ public final class HunterAuraEvents {
 
     @SubscribeEvent
     public static void onLevelTick(TickEvent.LevelTickEvent event) {
-        if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel level) {
+        if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel level
+                && level.getGameTime() % 10 == 0) {
             HunterTrailData.get(level).restoreExpired(level);
         }
     }

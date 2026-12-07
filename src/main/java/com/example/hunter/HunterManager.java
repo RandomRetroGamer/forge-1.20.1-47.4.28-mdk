@@ -21,10 +21,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.network.chat.Component;
 
 public class HunterManager {
     private static final String HUNTER_DATA_KEY = "hunter:is_hunter";
     private static final String PREVIOUS_MAYFLY_KEY = "hunter:previous_mayfly";
+    private static final String AURA_ENABLED_KEY = "hunter:aura_enabled";
+    private static final String STARE_AURA_ENABLED_KEY = "hunter:stare_aura_enabled";
     private static final Set<UUID> HUNTERS = new HashSet<>();
     private static final Set<UUID> VISIBLE_TO_EVERYONE = new HashSet<>();
     private static final Map<UUID, UUID> CHOSEN = new HashMap<>();
@@ -42,6 +45,8 @@ public class HunterManager {
         HUNTERS.remove(id);
         VISIBLE_TO_EVERYONE.remove(id);
         CHOSEN.remove(id);
+        player.getPersistentData().remove(AURA_ENABLED_KEY);
+        player.getPersistentData().remove(STARE_AURA_ENABLED_KEY);
         player.getPersistentData().remove(HUNTER_DATA_KEY);
         HunterAuraEvents.clearTrail(player);
         if (player.getPersistentData().contains(PREVIOUS_MAYFLY_KEY)) {
@@ -75,6 +80,12 @@ public class HunterManager {
                     original.getPersistentData().getBoolean(PREVIOUS_MAYFLY_KEY)
                 );
             }
+            if (original.getPersistentData().getBoolean(AURA_ENABLED_KEY)) {
+                clone.getPersistentData().putBoolean(AURA_ENABLED_KEY, true);
+            }
+            if (original.getPersistentData().getBoolean(STARE_AURA_ENABLED_KEY)) {
+                clone.getPersistentData().putBoolean(STARE_AURA_ENABLED_KEY, true);
+            }
             HUNTERS.add(clone.getUUID());
             if (clone instanceof ServerPlayer serverPlayer) {
                 enableHunterFlight(serverPlayer);
@@ -83,6 +94,39 @@ public class HunterManager {
     }
     public static UUID chosenFor(UUID hunter) { return CHOSEN.get(hunter); }
     public static boolean appearsToEveryone(UUID hunter) { return VISIBLE_TO_EVERYONE.contains(hunter); }
+
+    public static boolean isAuraEnabled(ServerPlayer hunter) {
+        return hunter.getPersistentData().getBoolean(AURA_ENABLED_KEY);
+    }
+
+    public static void setAuraEnabled(ServerPlayer hunter, boolean enabled) {
+        hunter.getPersistentData().putBoolean(AURA_ENABLED_KEY, enabled);
+    }
+
+    public static boolean isStareAuraEnabled(ServerPlayer hunter) {
+        return hunter.getPersistentData().getBoolean(STARE_AURA_ENABLED_KEY);
+    }
+
+    public static void setStareAuraEnabled(ServerPlayer hunter, boolean enabled) {
+        hunter.getPersistentData().putBoolean(STARE_AURA_ENABLED_KEY, enabled);
+    }
+
+    public static void sendVisibilityStatus(ServerPlayer hunter) {
+        if (VISIBLE_TO_EVERYONE.contains(hunter.getUUID())) {
+            return;
+        }
+        UUID targetId = CHOSEN.get(hunter.getUUID());
+        if (targetId == null) {
+            hunter.sendSystemMessage(Component.literal("Invisible to everyone"), true);
+            return;
+        }
+        ServerPlayer target = hunter.server.getPlayerList().getPlayer(targetId);
+        if (target != null) {
+            hunter.sendSystemMessage(Component.literal(
+                "Appearing to " + target.getGameProfile().getName()
+            ), true);
+        }
+    }
 
     public static List<UUID> huntersChoosing(UUID target) {
         return CHOSEN.entrySet().stream()
@@ -223,6 +267,14 @@ public class HunterManager {
         ServerChunkCache cache = hunter.serverLevel().getChunkSource();
         cache.removeEntity(hunter);
         cache.addEntity(hunter);
+    }
+
+    static void stopTracking(ServerPlayer player) {
+        player.serverLevel().getChunkSource().removeEntity(player);
+    }
+
+    static void startTracking(ServerPlayer player) {
+        player.serverLevel().getChunkSource().addEntity(player);
     }
 
     static void enableHunterFlight(ServerPlayer hunter) {
