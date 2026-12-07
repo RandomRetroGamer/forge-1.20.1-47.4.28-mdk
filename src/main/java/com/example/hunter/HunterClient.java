@@ -63,11 +63,16 @@ public final class HunterClient {
             if (fogIntensity <= 0.0F) {
                 return;
             }
-            // Make the fog begin at the camera and become opaque at a short
-            // distance. This affects world geometry, not just the horizon color.
-            float farDistance = 190.0F - 174.0F * fogIntensity;
-            event.setNearPlaneDistance(0.0F);
+            // Keep the fog close enough to feel dense. At full intensity it
+            // should hide terrain after roughly six blocks; at the minimum
+            // active intensity it still fades out before the normal horizon.
+            // This affects world geometry, not just the horizon color.
+            float farDistance = 40.0F - 10.0F * fogIntensity;
+            event.setNearPlaneDistance(10.0F);
             event.setFarPlaneDistance(Math.min(event.getFarPlaneDistance(), farDistance));
+            // Forge only applies changed plane distances when this event is
+            // canceled; otherwise vanilla keeps its original fog settings.
+            event.setCanceled(true);
         }
 
         @SubscribeEvent
@@ -75,10 +80,10 @@ public final class HunterClient {
             if (fogIntensity <= 0.0F) {
                 return;
             }
-            float blend = fogIntensity * 0.92F;
-            event.setRed(event.getRed() * (1.0F - blend) + 0.34F * blend);
-            event.setGreen(event.getGreen() * (1.0F - blend) + 0.37F * blend);
-            event.setBlue(event.getBlue() * (1.0F - blend) + 0.40F * blend);
+            float blend = fogIntensity;
+            event.setRed(event.getRed() * (1.0F - blend) + blend);
+            event.setGreen(event.getGreen() * (1.0F - blend) + blend);
+            event.setBlue(event.getBlue() * (1.0F - blend) + blend);
         }
 
         @SubscribeEvent
