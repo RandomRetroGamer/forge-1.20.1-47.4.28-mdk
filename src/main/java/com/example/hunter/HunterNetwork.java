@@ -20,6 +20,7 @@ public final class HunterNetwork {
     private static final String PROTOCOL_VERSION = "1";
     private static final int OPEN_SCREEN_PACKET = 0;
     private static final int MENU_ACTION_PACKET = 1;
+    private static final int CHUNK_INFECTION_PACKET = 5;
     static final int MODE_INVISIBLE = 0;
     static final int MODE_EVERYONE = 1;
     static final int MODE_PLAYER = 2;
@@ -67,6 +68,12 @@ public final class HunterNetwork {
             .decoder(StareStatePacket::decode)
             .consumerMainThread(StareStatePacket::handle)
             .add();
+        CHANNEL.messageBuilder(ChunkInfectionPacket.class, CHUNK_INFECTION_PACKET,
+                NetworkDirection.PLAY_TO_CLIENT)
+            .encoder(ChunkInfectionPacket::encode)
+            .decoder(ChunkInfectionPacket::decode)
+            .consumerMainThread(ChunkInfectionPacket::handle)
+            .add();
     }
 
     public static void openMenu(ServerPlayer hunter) {
@@ -105,6 +112,11 @@ public final class HunterNetwork {
 
     public static void sendStareState(ServerPlayer viewer, float intensity) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new StareStatePacket(intensity));
+    }
+
+    public static void broadcastChunkInfection(ServerPlayer source, int chunkX, int chunkZ) {
+        CHANNEL.send(PacketDistributor.ALL.noArg(), new ChunkInfectionPacket(
+            source.serverLevel().dimension().location(), chunkX, chunkZ));
     }
 
     public static void sendMenuAction(int mode, UUID target) {
@@ -176,6 +188,28 @@ public final class HunterNetwork {
             context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
                 net.minecraftforge.api.distmarker.Dist.CLIENT,
                 () -> () -> HunterClient.setAuraEnabled(hunterId, enabled)
+            ));
+            context.setPacketHandled(true);
+        }
+    }
+
+    private record ChunkInfectionPacket(ResourceLocation dimension, int chunkX, int chunkZ) {
+        private void encode(FriendlyByteBuf buffer) {
+            buffer.writeResourceLocation(dimension);
+            buffer.writeInt(chunkX);
+            buffer.writeInt(chunkZ);
+        }
+
+        private static ChunkInfectionPacket decode(FriendlyByteBuf buffer) {
+            return new ChunkInfectionPacket(
+                buffer.readResourceLocation(), buffer.readInt(), buffer.readInt());
+        }
+
+        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
+            NetworkEvent.Context context = contextSupplier.get();
+            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
+                net.minecraftforge.api.distmarker.Dist.CLIENT,
+                () -> () -> HunterClient.addInfectedChunk(dimension, chunkX, chunkZ)
             ));
             context.setPacketHandled(true);
         }

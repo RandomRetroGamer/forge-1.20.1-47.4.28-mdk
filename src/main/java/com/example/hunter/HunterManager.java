@@ -208,6 +208,7 @@ public class HunterManager {
             entity.discard();
         }
         chunk.setUnsaved(true);
+        HunterNetwork.broadcastChunkInfection(hunter, chunkPos.x, chunkPos.z);
         return true;
     }
 
