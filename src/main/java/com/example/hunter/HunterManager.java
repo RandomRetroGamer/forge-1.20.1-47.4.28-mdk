@@ -3,13 +3,17 @@ package com.example.hunter;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
@@ -28,6 +32,7 @@ public class HunterManager {
     private static final String PREVIOUS_MAYFLY_KEY = "hunter:previous_mayfly";
     private static final String AURA_ENABLED_KEY = "hunter:aura_enabled";
     private static final String STARE_AURA_ENABLED_KEY = "hunter:stare_aura_enabled";
+    private static final String EFFECT_TEST_NPC_KEY = "hunter:effect_test_npc";
     private static final Set<UUID> HUNTERS = new HashSet<>();
     private static final Set<UUID> VISIBLE_TO_EVERYONE = new HashSet<>();
     private static final Map<UUID, UUID> CHOSEN = new HashMap<>();
@@ -38,6 +43,7 @@ public class HunterManager {
         player.getPersistentData().putBoolean(HUNTER_DATA_KEY, true);
         enableHunterFlight(player);
         retrack(player);
+        HunterNetwork.broadcastHunterAppearance(player.getUUID(), true);
     }
     public static void removeHunter(ServerPlayer player) {
         HunterPossession.end(player);
@@ -59,6 +65,7 @@ public class HunterManager {
             player.onUpdateAbilities();
         }
         retrack(player);
+        HunterNetwork.broadcastHunterAppearance(id, false);
     }
     public static void restoreHunter(ServerPlayer player) {
         UUID id = player.getUUID();
@@ -95,7 +102,22 @@ public class HunterManager {
     public static UUID chosenFor(UUID hunter) { return CHOSEN.get(hunter); }
     public static boolean appearsToEveryone(UUID hunter) { return VISIBLE_TO_EVERYONE.contains(hunter); }
 
-    public static boolean isAuraEnabled(ServerPlayer hunter) {
+    public static boolean isEffectTestNpc(Entity entity) {
+        return entity.getPersistentData().getBoolean(EFFECT_TEST_NPC_KEY);
+    }
+
+    public static boolean isEffectSource(Entity entity) {
+        return (entity instanceof ServerPlayer player && isHunter(player.getUUID()))
+            || isEffectTestNpc(entity);
+    }
+
+    public static void configureEffectTestNpc(Entity entity) {
+        entity.getPersistentData().putBoolean(EFFECT_TEST_NPC_KEY, true);
+        entity.getPersistentData().putBoolean(AURA_ENABLED_KEY, true);
+        entity.getPersistentData().putBoolean(STARE_AURA_ENABLED_KEY, true);
+    }
+
+    public static boolean isAuraEnabled(Entity hunter) {
         return hunter.getPersistentData().getBoolean(AURA_ENABLED_KEY);
     }
 
@@ -103,7 +125,7 @@ public class HunterManager {
         hunter.getPersistentData().putBoolean(AURA_ENABLED_KEY, enabled);
     }
 
-    public static boolean isStareAuraEnabled(ServerPlayer hunter) {
+    public static boolean isStareAuraEnabled(Entity hunter) {
         return hunter.getPersistentData().getBoolean(STARE_AURA_ENABLED_KEY);
     }
 
@@ -153,6 +175,8 @@ public class HunterManager {
     public static final int SET_TIME_COST = 5;
     public static final int LIGHTNING_COST = 50;
     public static final int DELETE_CHUNK_COST = 100;
+    public static final int CHUNK_DELETION_CHARGE_TICKS = 60;
+    private static final Map<PendingChunkDeletion, Long> PENDING_CHUNK_DELETIONS = new HashMap<>();
 
     public static boolean strikeLightning(ServerPlayer hunter, ServerPlayer target) {
         if (target == null || target == hunter || !target.isAlive() || target.isSpectator()) {
@@ -175,15 +199,63 @@ public class HunterManager {
         return true;
     }
 
-    /** Clears the chunk containing the hunter, without removing players. */
+    /** Starts the sky-beam animation before clearing the chunk. */
+    public static boolean beginChunkDeletion(ServerPlayer hunter) {
+        AngerData anger = AngerData.get(hunter.server);
+        if (!anger.trySpend(DELETE_CHUNK_COST)) {
+            return false;
+        }
+
+        ChunkPos chunkPos = hunter.chunkPosition();
+        PendingChunkDeletion pending = new PendingChunkDeletion(
+            hunter.serverLevel().dimension().location(), chunkPos.x, chunkPos.z);
+        if (PENDING_CHUNK_DELETIONS.putIfAbsent(
+                pending, (long) hunter.server.getTickCount() + CHUNK_DELETION_CHARGE_TICKS) != null) {
+            anger.add(DELETE_CHUNK_COST);
+            return false;
+        }
+        HunterNetwork.broadcastChunkDeletionStart(
+            hunter, chunkPos.x, chunkPos.z, CHUNK_DELETION_CHARGE_TICKS);
+        return true;
+    }
+
+    public static void tickChunkDeletions(MinecraftServer server) {
+        long currentTick = server.getTickCount();
+        Iterator<Map.Entry<PendingChunkDeletion, Long>> iterator =
+            PENDING_CHUNK_DELETIONS.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<PendingChunkDeletion, Long> entry = iterator.next();
+            if (entry.getValue() > currentTick) {
+                continue;
+            }
+
+            PendingChunkDeletion pending = entry.getKey();
+            ServerLevel level = null;
+            for (ServerLevel candidate : server.getAllLevels()) {
+                if (candidate.dimension().location().equals(pending.dimension())) {
+                    level = candidate;
+                    break;
+                }
+            }
+            if (level != null) {
+                deleteChunk(level, new ChunkPos(pending.chunkX(), pending.chunkZ()));
+            }
+            iterator.remove();
+        }
+    }
+
+    /** Clears the chunk containing the hunter immediately, without removing players. */
     public static boolean deleteCurrentChunk(ServerPlayer hunter) {
         AngerData anger = AngerData.get(hunter.server);
         if (!anger.trySpend(DELETE_CHUNK_COST)) {
             return false;
         }
 
-        var level = hunter.serverLevel();
-        ChunkPos chunkPos = hunter.chunkPosition();
+        deleteChunk(hunter.serverLevel(), hunter.chunkPosition());
+        return true;
+    }
+
+    private static void deleteChunk(ServerLevel level, ChunkPos chunkPos) {
         LevelChunk chunk = level.getChunk(chunkPos.x, chunkPos.z);
         int minX = chunkPos.getMinBlockX();
         int minZ = chunkPos.getMinBlockZ();
@@ -208,8 +280,11 @@ public class HunterManager {
             entity.discard();
         }
         chunk.setUnsaved(true);
-        HunterNetwork.broadcastChunkInfection(hunter, chunkPos.x, chunkPos.z);
-        return true;
+        HunterNetwork.broadcastChunkInfection(
+            level.dimension().location(), chunkPos.x, chunkPos.z);
+    }
+
+    private record PendingChunkDeletion(ResourceLocation dimension, int chunkX, int chunkZ) {
     }
 
     public static boolean setWorldTimeOfDay(ServerPlayer hunter, long timeOfDay) {

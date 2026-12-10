@@ -21,6 +21,8 @@ public final class HunterNetwork {
     private static final int OPEN_SCREEN_PACKET = 0;
     private static final int MENU_ACTION_PACKET = 1;
     private static final int CHUNK_INFECTION_PACKET = 5;
+    private static final int CHUNK_DELETION_START_PACKET = 6;
+    private static final int HUNTER_APPEARANCE_PACKET = 7;
     static final int MODE_INVISIBLE = 0;
     static final int MODE_EVERYONE = 1;
     static final int MODE_PLAYER = 2;
@@ -74,6 +76,18 @@ public final class HunterNetwork {
             .decoder(ChunkInfectionPacket::decode)
             .consumerMainThread(ChunkInfectionPacket::handle)
             .add();
+        CHANNEL.messageBuilder(ChunkDeletionStartPacket.class, CHUNK_DELETION_START_PACKET,
+                NetworkDirection.PLAY_TO_CLIENT)
+            .encoder(ChunkDeletionStartPacket::encode)
+            .decoder(ChunkDeletionStartPacket::decode)
+            .consumerMainThread(ChunkDeletionStartPacket::handle)
+            .add();
+        CHANNEL.messageBuilder(HunterAppearancePacket.class, HUNTER_APPEARANCE_PACKET,
+                NetworkDirection.PLAY_TO_CLIENT)
+            .encoder(HunterAppearancePacket::encode)
+            .decoder(HunterAppearancePacket::decode)
+            .consumerMainThread(HunterAppearancePacket::handle)
+            .add();
     }
 
     public static void openMenu(ServerPlayer hunter) {
@@ -106,17 +120,41 @@ public final class HunterNetwork {
         }
     }
 
+    public static void broadcastHunterAppearance(UUID playerId, boolean isHunter) {
+        CHANNEL.send(PacketDistributor.ALL.noArg(),
+            new HunterAppearancePacket(playerId, isHunter));
+    }
+
+    public static void sendHunterAppearancesTo(ServerPlayer viewer) {
+        for (ServerPlayer hunter : viewer.server.getPlayerList().getPlayers()) {
+            if (HunterManager.isHunter(hunter.getUUID())) {
+                CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
+                    new HunterAppearancePacket(hunter.getUUID(), true));
+            }
+        }
+    }
+
     public static void sendFogState(ServerPlayer viewer, float intensity) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new FogStatePacket(intensity));
     }
 
-    public static void sendStareState(ServerPlayer viewer, float intensity) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new StareStatePacket(intensity));
+    public static void sendStareState(ServerPlayer viewer, float intensity, UUID hunterId) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
+            new StareStatePacket(intensity, hunterId));
     }
 
     public static void broadcastChunkInfection(ServerPlayer source, int chunkX, int chunkZ) {
-        CHANNEL.send(PacketDistributor.ALL.noArg(), new ChunkInfectionPacket(
-            source.serverLevel().dimension().location(), chunkX, chunkZ));
+        broadcastChunkInfection(source.serverLevel().dimension().location(), chunkX, chunkZ);
+    }
+
+    public static void broadcastChunkInfection(ResourceLocation dimension, int chunkX, int chunkZ) {
+        CHANNEL.send(PacketDistributor.ALL.noArg(), new ChunkInfectionPacket(dimension, chunkX, chunkZ));
+    }
+
+    public static void broadcastChunkDeletionStart(ServerPlayer source, int chunkX, int chunkZ,
+            int durationTicks) {
+        CHANNEL.send(PacketDistributor.ALL.noArg(), new ChunkDeletionStartPacket(
+            source.serverLevel().dimension().location(), chunkX, chunkZ, durationTicks));
     }
 
     public static void sendMenuAction(int mode, UUID target) {
@@ -193,6 +231,26 @@ public final class HunterNetwork {
         }
     }
 
+    private record HunterAppearancePacket(UUID playerId, boolean isHunter) {
+        private void encode(FriendlyByteBuf buffer) {
+            buffer.writeUUID(playerId);
+            buffer.writeBoolean(isHunter);
+        }
+
+        private static HunterAppearancePacket decode(FriendlyByteBuf buffer) {
+            return new HunterAppearancePacket(buffer.readUUID(), buffer.readBoolean());
+        }
+
+        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
+            NetworkEvent.Context context = contextSupplier.get();
+            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
+                net.minecraftforge.api.distmarker.Dist.CLIENT,
+                () -> () -> HunterClient.setHunterAppearance(playerId, isHunter)
+            ));
+            context.setPacketHandled(true);
+        }
+    }
+
     private record ChunkInfectionPacket(ResourceLocation dimension, int chunkX, int chunkZ) {
         private void encode(FriendlyByteBuf buffer) {
             buffer.writeResourceLocation(dimension);
@@ -210,6 +268,30 @@ public final class HunterNetwork {
             context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
                 net.minecraftforge.api.distmarker.Dist.CLIENT,
                 () -> () -> HunterClient.addInfectedChunk(dimension, chunkX, chunkZ)
+            ));
+            context.setPacketHandled(true);
+        }
+    }
+
+    private record ChunkDeletionStartPacket(ResourceLocation dimension, int chunkX, int chunkZ,
+            int durationTicks) {
+        private void encode(FriendlyByteBuf buffer) {
+            buffer.writeResourceLocation(dimension);
+            buffer.writeInt(chunkX);
+            buffer.writeInt(chunkZ);
+            buffer.writeVarInt(durationTicks);
+        }
+
+        private static ChunkDeletionStartPacket decode(FriendlyByteBuf buffer) {
+            return new ChunkDeletionStartPacket(
+                buffer.readResourceLocation(), buffer.readInt(), buffer.readInt(), buffer.readVarInt());
+        }
+
+        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
+            NetworkEvent.Context context = contextSupplier.get();
+            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
+                net.minecraftforge.api.distmarker.Dist.CLIENT,
+                () -> () -> HunterClient.startChunkDeletion(dimension, chunkX, chunkZ, durationTicks)
             ));
             context.setPacketHandled(true);
         }
@@ -234,20 +316,26 @@ public final class HunterNetwork {
         }
     }
 
-    private record StareStatePacket(float intensity) {
+    private record StareStatePacket(float intensity, UUID hunterId) {
         private void encode(FriendlyByteBuf buffer) {
             buffer.writeFloat(intensity);
+            buffer.writeBoolean(hunterId != null);
+            if (hunterId != null) {
+                buffer.writeUUID(hunterId);
+            }
         }
 
         private static StareStatePacket decode(FriendlyByteBuf buffer) {
-            return new StareStatePacket(buffer.readFloat());
+            float intensity = buffer.readFloat();
+            UUID hunterId = buffer.readBoolean() ? buffer.readUUID() : null;
+            return new StareStatePacket(intensity, hunterId);
         }
 
         private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
             NetworkEvent.Context context = contextSupplier.get();
             context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
                 net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> HunterClient.setStareIntensity(intensity)
+                () -> () -> HunterClient.setStareState(intensity, hunterId)
             ));
             context.setPacketHandled(true);
         }
@@ -354,9 +442,9 @@ public final class HunterNetwork {
                 hunter.sendSystemMessage(Component.literal(
                     "You now control " + selected.getGameProfile().getName() + ". /hunter release to leave."));
             } else if (mode == MODE_DELETE_CHUNK && target == null) {
-                if (HunterManager.deleteCurrentChunk(hunter)) {
+                if (HunterManager.beginChunkDeletion(hunter)) {
                     hunter.sendSystemMessage(Component.literal(
-                        "Deleted the chunk you were standing in for "
+                        "Started deleting the chunk you were standing in for "
                             + HunterManager.DELETE_CHUNK_COST + " anger points."));
                 } else {
                     hunter.sendSystemMessage(Component.literal(

@@ -133,9 +133,9 @@ public class HunterScreen extends Screen {
         graphics.drawCenteredString(font, "Anger: " + points, width / 2, top + 46, 0xFFE8A04A);
         if (auraMode) {
             graphics.drawString(font, "Aura fog", left + 16, top + 132, 0xFFE0E8F0);
-            graphics.drawString(font, "Nearby players see stronger fog as they approach you.",
+            graphics.drawString(font, "Fog fades in near the edge of your aura.",
                 left + 16, top + 156, 0xFFB7C8D8);
-            graphics.drawString(font, "Range: 120 blocks. This costs no anger points.",
+            graphics.drawString(font, "Range: " + HunterMod.FOG_RANGE + " blocks. This costs no anger points.",
                 left + 16, top + 172, 0xFFB7C8D8);
             graphics.drawString(font, "Stare curse: " + (stareAuraEnabled ? "ON" : "OFF"),
                 left + 16, top + 188, 0xFFB7C8D8);
