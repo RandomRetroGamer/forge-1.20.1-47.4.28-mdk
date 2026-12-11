@@ -142,7 +142,9 @@ public final class HunterAuraEvents {
     public static void onLevelTick(TickEvent.LevelTickEvent event) {
         if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel level
                 && level.getGameTime() % 10 == 0) {
-            HunterTrailData.get(level).restoreExpired(level);
+            HunterTrailData trail = HunterTrailData.get(level);
+            trail.growCracks(level);
+            trail.restoreExpired(level);
         }
     }
 

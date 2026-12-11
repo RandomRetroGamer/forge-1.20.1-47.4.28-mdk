@@ -7,6 +7,7 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraftforge.event.entity.living.LivingAttackEvent;
 import net.minecraftforge.event.entity.living.LivingChangeTargetEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -41,8 +42,21 @@ public final class HunterProtectionEvents {
             if (attacker.getTarget() == target) {
                 attacker.setTarget(null);
             }
-            event.setCanceled(true);
         }
+        event.setCanceled(true);
+    }
+
+    @SubscribeEvent
+    public static void onHunterTick(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END
+                || !(event.player instanceof ServerPlayer player)
+                || !HunterManager.isHunter(player.getUUID())) {
+            return;
+        }
+
+        player.getFoodData().setFoodLevel(20);
+        player.getFoodData().setSaturation(20.0F);
+        player.getFoodData().setExhaustion(0.0F);
     }
 
     private static Mob getMonsterAttacker(Entity entity) {

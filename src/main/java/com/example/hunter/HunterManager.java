@@ -29,6 +29,8 @@ import net.minecraft.network.chat.Component;
 
 public class HunterManager {
     private static final String HUNTER_DATA_KEY = "hunter:is_hunter";
+    private static final String NEXT_CRACK_KEY = "hunter:next_ground_crack";
+    private static final long CRACK_COOLDOWN_TICKS = 30 * 60 * 20;
     private static final String PREVIOUS_MAYFLY_KEY = "hunter:previous_mayfly";
     private static final String AURA_ENABLED_KEY = "hunter:aura_enabled";
     private static final String STARE_AURA_ENABLED_KEY = "hunter:stare_aura_enabled";
@@ -79,6 +81,9 @@ public class HunterManager {
         retrack(player);
     }
     public static void copyHunterStatus(Player original, Player clone) {
+        if (original.getPersistentData().contains(NEXT_CRACK_KEY)) {
+            clone.getPersistentData().putLong(NEXT_CRACK_KEY, original.getPersistentData().getLong(NEXT_CRACK_KEY));
+        }
         if (original.getPersistentData().getBoolean(HUNTER_DATA_KEY)) {
             clone.getPersistentData().putBoolean(HUNTER_DATA_KEY, true);
             if (original.getPersistentData().contains(PREVIOUS_MAYFLY_KEY)) {
@@ -156,6 +161,7 @@ public class HunterManager {
     }
 
     public static void setChosen(ServerPlayer hunter, UUID target) {
+        boolean wasHidden = isHiddenFromEveryone(hunter);
         VISIBLE_TO_EVERYONE.remove(hunter.getUUID());
         if (target == null) CHOSEN.remove(hunter.getUUID());
         else CHOSEN.put(hunter.getUUID(), target);
@@ -163,12 +169,29 @@ public class HunterManager {
             HunterAuraEvents.clearTrail(hunter);
         }
         retrack(hunter);
+        if (wasHidden && target != null) startAppearanceCracks(hunter);
     }
 
     public static void setVisibleToEveryone(ServerPlayer hunter) {
+        boolean wasHidden = isHiddenFromEveryone(hunter);
         CHOSEN.remove(hunter.getUUID());
         VISIBLE_TO_EVERYONE.add(hunter.getUUID());
         retrack(hunter);
+        if (wasHidden) startAppearanceCracks(hunter);
+    }
+
+    private static boolean isHiddenFromEveryone(ServerPlayer hunter) {
+        UUID id = hunter.getUUID();
+        return !VISIBLE_TO_EVERYONE.contains(id) && !CHOSEN.containsKey(id);
+    }
+
+    private static void startAppearanceCracks(ServerPlayer hunter) {
+        long now = hunter.server.overworld().getGameTime();
+        if (now < hunter.getPersistentData().getLong(NEXT_CRACK_KEY)) return;
+        ServerLevel level = hunter.serverLevel();
+        if (HunterTrailData.get(level).startCracks(level, hunter.blockPosition())) {
+            hunter.getPersistentData().putLong(NEXT_CRACK_KEY, now + CRACK_COOLDOWN_TICKS);
+        }
     }
 
     public static final int BLIND_COST = 5;

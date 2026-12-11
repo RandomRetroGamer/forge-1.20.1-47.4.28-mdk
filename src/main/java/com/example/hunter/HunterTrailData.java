@@ -1,5 +1,6 @@
 package com.example.hunter;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -20,8 +21,10 @@ import net.minecraft.world.level.saveddata.SavedData;
 public final class HunterTrailData extends SavedData {
     private static final String DATA_NAME = "hunter_temporary_trail";
     private static final long TRAIL_DURATION_TICKS = 60;
+    private static final long CRACK_DURATION_TICKS = 20 * 30;
     private static final BlockState TRAIL_STATE = Blocks.BLACK_CONCRETE.defaultBlockState();
     private final Map<BlockPos, RestoreEntry> temporaryBlocks = new HashMap<>();
+    private final ArrayDeque<CrackTip> growingCracks = new ArrayDeque<>();
 
     public static HunterTrailData get(ServerLevel level) {
         return level.getDataStorage()
@@ -75,10 +78,14 @@ public final class HunterTrailData extends SavedData {
     }
 
     public boolean blacken(ServerLevel level, BlockPos pos, UUID owner) {
+        return blacken(level, pos, owner, TRAIL_DURATION_TICKS);
+    }
+
+    private boolean blacken(ServerLevel level, BlockPos pos, UUID owner, long duration) {
         BlockPos immutablePos = pos.immutable();
         RestoreEntry existing = temporaryBlocks.get(immutablePos);
         if (existing != null && level.getBlockState(immutablePos).equals(TRAIL_STATE)) {
-            existing.owners.put(owner, level.getGameTime() + TRAIL_DURATION_TICKS);
+            existing.owners.put(owner, level.getGameTime() + duration);
             setDirty();
             return true;
         }
@@ -95,7 +102,7 @@ public final class HunterTrailData extends SavedData {
         }
 
         RestoreEntry entry = new RestoreEntry(originalState);
-        entry.owners.put(owner, level.getGameTime() + TRAIL_DURATION_TICKS);
+        entry.owners.put(owner, level.getGameTime() + duration);
         temporaryBlocks.put(immutablePos, entry);
         if (!level.setBlock(immutablePos, TRAIL_STATE, 3)) {
             temporaryBlocks.remove(immutablePos);
@@ -105,6 +112,55 @@ public final class HunterTrailData extends SavedData {
         setDirty();
         return true;
     }
+
+    public boolean startCracks(ServerLevel level, BlockPos feet) {
+        UUID crackId = UUID.randomUUID(); // Independent of the hunter's walking trail.
+        BlockPos origin = findSurface(level, feet, level.getMinBuildHeight());
+        if (origin == null || !blacken(level, origin, crackId, CRACK_DURATION_TICKS)) return false;
+
+        double rotation = level.random.nextDouble() * 2 * Math.PI;
+        for (int arm = 0; arm < 5; arm++) {
+            growingCracks.add(new CrackTip(origin, rotation + arm * 2 * Math.PI / 5,
+                12 + level.random.nextInt(6), true, crackId));
+        }
+        return true;
+    }
+
+    private static BlockPos findSurface(ServerLevel level, BlockPos top, int bottomY) {
+        if (!level.getWorldBorder().isWithinBounds(top)
+                || level.getChunkSource().getChunkNow(top.getX() >> 4, top.getZ() >> 4) == null) return null;
+        top = new BlockPos(top.getX(), Math.min(top.getY(), level.getMaxBuildHeight() - 1), top.getZ());
+        bottomY = Math.max(bottomY, level.getMinBuildHeight());
+        for (BlockPos pos = top; pos.getY() >= bottomY; pos = pos.below()) {
+            BlockState state = level.getBlockState(pos);
+            if (!state.getCollisionShape(level, pos).isEmpty()) {
+                return level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty()
+                    ? pos : null;
+            }
+        }
+        return null;
+    }
+
+    // Take one step per tip, leaving all new tips for the next growth tick.
+    public void growCracks(ServerLevel level) {
+        for (int count = growingCracks.size(); count > 0; count--) {
+            CrackTip tip = growingCracks.remove();
+            double heading = tip.heading + (level.random.nextDouble() - 0.5) * 1.2;
+            int dx = (int) Math.round(Math.cos(heading));
+            int dz = (int) Math.round(Math.sin(heading));
+            BlockPos next = findSurface(level, tip.pos.offset(dx, 1, dz), tip.pos.getY() - 1);
+            if (next == null || !blacken(level, next, tip.owner, CRACK_DURATION_TICKS)) continue;
+            if (tip.remaining > 1) {
+                growingCracks.add(new CrackTip(next, heading, tip.remaining - 1, tip.main, tip.owner));
+            }
+            if (tip.main && tip.remaining == 9) {
+                double fork = heading + (level.random.nextBoolean() ? 1.1 : -1.1);
+                growingCracks.add(new CrackTip(next, fork, 6, false, tip.owner));
+            }
+        }
+    }
+
+    private record CrackTip(BlockPos pos, double heading, int remaining, boolean main, UUID owner) {}
 
     public void restoreExpired(ServerLevel level) {
         long gameTime = level.getGameTime();

@@ -8,6 +8,8 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
@@ -45,7 +47,7 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.world.entity.player.Player;
 
 public final class HunterClient {
-    private static final float FOG_COLOR_BLEND = 0.28F;
+    private static final float FOG_COLOR_BLEND = 0.90F;
     private static final float FOG_NEAR_DISTANCE = 12.0F;
     private static final float FOG_FAR_DISTANCE = 60.0F;
     private static final float FOG_FAR_DISTANCE_REDUCTION = 15.0F;
@@ -71,6 +73,9 @@ public final class HunterClient {
         ResourceLocation.fromNamespaceAndPath("hunter", "textures/entity/creaking.png");
     private static final SoundEvent STARE_SOUND = SoundEvent.createVariableRangeEvent(
         ResourceLocation.fromNamespaceAndPath("hunter", "dont_look_upon_him"));
+    private static final long STARE_SOUND_COOLDOWN_NANOS = 30_000_000_000L;
+    private static long lastStareSoundNanos;
+    private static boolean stareSoundPlayed;
     private static final CreakingModel<Player> HUNTER_PLAYER_MODEL =
         new CreakingModel<>(CreakingModel.createBodyLayer().bakeRoot());
 
@@ -120,6 +125,9 @@ public final class HunterClient {
             if (Math.abs(fogIntensity - fogTargetIntensity) < 0.0001F) {
                 fogIntensity = fogTargetIntensity;
             }
+            if (fogTargetIntensity > 0.0F) {
+                spawnFogSnow(Minecraft.getInstance(), fogIntensity);
+            }
             previousZoom = stareZoom;
             stareZoom = Mth.approach(stareZoom, stareIntensity, 0.04F);
             if (stareIntensity > 0.0F) {
@@ -130,6 +138,22 @@ public final class HunterClient {
             } else {
                 stareTicks = 0;
                 previousFeedRows = feedRows = 0.0D;
+            }
+        }
+
+        private static void spawnFogSnow(Minecraft minecraft, float intensity) {
+            var level = minecraft.level;
+            var player = minecraft.player;
+            if (level == null || player == null) return;
+            var random = level.random;
+            int flakes = Mth.floor(6 * intensity + random.nextFloat());
+            for (int i = 0; i < flakes; i++) {
+                double x = player.getX() + (random.nextDouble() - 0.5) * 14;
+                double y = player.getY() + 1 + random.nextDouble() * 5;
+                double z = player.getZ() + (random.nextDouble() - 0.5) * 14;
+                if (level.isEmptyBlock(BlockPos.containing(x, y, z))) {
+                    level.addParticle(ParticleTypes.SNOWFLAKE, x, y, z, 0.01, -0.06, 0.0);
+                }
             }
         }
 
@@ -213,9 +237,9 @@ public final class HunterClient {
                 return;
             }
             float blend = FOG_COLOR_BLEND * intensity;
-            event.setRed(event.getRed() * (1.0F - blend) + blend);
-            event.setGreen(event.getGreen() * (1.0F - blend) + blend);
-            event.setBlue(event.getBlue() * (1.0F - blend) + blend);
+            event.setRed(Mth.lerp(blend, event.getRed(), 0.72F));
+            event.setGreen(Mth.lerp(blend, event.getGreen(), 0.01F));
+            event.setBlue(Mth.lerp(blend, event.getBlue(), 0.0F));
         }
 
         @SubscribeEvent
@@ -404,14 +428,22 @@ public final class HunterClient {
         }
     }
 
+    public static boolean hasCursedSky() {
+        return fogTargetIntensity > 0.0F;
+    }
+
     public static void setFogIntensity(float intensity) {
         fogTargetIntensity = Mth.clamp(intensity, 0.0F, 1.0F);
     }
 
     public static void setStareState(float intensity, UUID hunterId) {
+        long now = System.nanoTime();
         if (intensity > 0.0F && hunterId != null
-                && (stareIntensity <= 0.0F || !hunterId.equals(stareHunterId))) {
+                && (stareIntensity <= 0.0F || !hunterId.equals(stareHunterId))
+                && (!stareSoundPlayed || now - lastStareSoundNanos >= STARE_SOUND_COOLDOWN_NANOS)) {
             Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(STARE_SOUND, 1.0F));
+            lastStareSoundNanos = now;
+            stareSoundPlayed = true;
         }
         stareIntensity = Math.max(0.0F, Math.min(1.0F, intensity));
         stareHunterId = hunterId;

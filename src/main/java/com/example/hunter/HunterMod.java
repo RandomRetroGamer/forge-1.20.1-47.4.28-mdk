@@ -343,16 +343,19 @@ public class HunterMod {
 
         float intensity = Math.min(1.0F, progress.ticks / 120.0F);
         sendStareStateIfChanged(viewer, intensity, staredHunter.getUUID());
+        boolean canTakeStareDamage = !HunterManager.isHunter(viewer.getUUID());
         if (progress.ticks >= 20) {
-            viewer.hurt(viewer.damageSources().magic(),
-                STARE_DAMAGE_BASE + intensity * STARE_DAMAGE_INTENSITY_BONUS);
+            if (canTakeStareDamage) {
+                viewer.hurt(viewer.damageSources().magic(),
+                    STARE_DAMAGE_BASE + intensity * STARE_DAMAGE_INTENSITY_BONUS);
+            }
             Vec3 eye = viewer.getEyePosition();
             Vec3 look = viewer.getViewVector(1.0F);
             viewer.serverLevel().sendParticles(viewer, STARE_PARTICLES, false,
                 eye.x + look.x * 0.35D, eye.y - 0.15D, eye.z + look.z * 0.35D,
                 4, 0.12D, 0.25D, 0.12D, 0.02D);
         }
-        if (progress.ticks >= 120 && viewer.isAlive()) {
+        if (canTakeStareDamage && progress.ticks >= 120 && viewer.isAlive()) {
             viewer.hurt(viewer.damageSources().magic(), STARE_FINISHING_DAMAGE);
         }
     }
