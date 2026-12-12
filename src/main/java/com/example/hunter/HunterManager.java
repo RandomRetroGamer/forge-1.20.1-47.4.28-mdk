@@ -289,6 +289,10 @@ public class HunterManager {
         for (int x = minX; x < minX + 16; x++) {
             for (int z = minZ; z < minZ + 16; z++) {
                 for (int y = minY; y < maxY; y++) {
+                    if ((y & 15) == 0 && chunk.getSection(chunk.getSectionIndex(y)).hasOnlyAir()) {
+                        y += 15;
+                        continue;
+                    }
                     blockPos.set(x, y, z);
                     if (!level.getBlockState(blockPos).isAir()) {
                         level.setBlock(blockPos, Blocks.AIR.defaultBlockState(), 3);

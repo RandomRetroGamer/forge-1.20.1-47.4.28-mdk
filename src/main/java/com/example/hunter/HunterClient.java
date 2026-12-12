@@ -213,10 +213,12 @@ public final class HunterClient {
 
         @SubscribeEvent
         public static void registerEyesPreview(RegisterClientCommandsEvent event) {
-            event.getDispatcher().register(Commands.literal("cursedeyes").executes(context -> {
-                showCursedEyes(findEyesTarget(Minecraft.getInstance()));
-                return 1;
-            }));
+            event.getDispatcher().register(Commands.literal("hunter")
+                .then(Commands.literal("test")
+                    .then(Commands.literal("cursedeyes").executes(context -> {
+                        showCursedEyes(findEyesTarget(Minecraft.getInstance()));
+                        return 1;
+                    }))));
         }
 
         @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOW)

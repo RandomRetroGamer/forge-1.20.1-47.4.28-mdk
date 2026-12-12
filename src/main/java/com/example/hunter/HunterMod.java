@@ -103,36 +103,41 @@ public class HunterMod {
                         ended ? "You left the body." : "You aren't controlling anyone."), false);
                     return 1;
                 }))
-                .then(Commands.literal("test").executes(c -> {
-                    ServerPlayer p = c.getSource().getPlayerOrException();
-                    if (!HunterManager.isHunter(p.getUUID())) {
-                        p.sendSystemMessage(Component.literal("Only hunters can test the stare effect."));
-                        return 0;
-                    }
-                    stareTests.put(p.getUUID(), 0);
-                    p.sendSystemMessage(Component.literal(
-                        "Stare effect preview started for 6 seconds. You will not take damage."));
-                    return 1;
-                }))
-                .then(Commands.literal("redblocktest")
-                    .requires(s -> s.getEntity() instanceof ServerPlayer player
-                        && HunterManager.isHunter(player.getUUID()))
-                    .executes(c -> RedBlockHunt.startSelfTest(c.getSource().getPlayerOrException()) ? 1 : 0))
-                .then(Commands.literal("fogtest").executes(c -> {
-                    ServerPlayer p = c.getSource().getPlayerOrException();
-                    if (!HunterManager.isHunter(p.getUUID())) {
-                        p.sendSystemMessage(Component.literal("Only hunters can test the aura fog."));
-                        return 0;
-                    }
-                    fogTests.put(p.getUUID(), 0);
-                    p.sendSystemMessage(Component.literal(
-                        "Aura fog preview started for 6 seconds. It will not change your aura setting."));
-                    return 1;
-                }))
-                .then(Commands.literal("dummy")
-                    .executes(c -> spawnEffectTestNpc(c.getSource()))
-                    .then(Commands.literal("remove")
-                        .executes(c -> removeEffectTestNpcs(c.getSource()))))
+                .then(Commands.literal("test")
+                    .then(Commands.literal("stare").executes(c -> {
+                        ServerPlayer p = c.getSource().getPlayerOrException();
+                        if (!HunterManager.isHunter(p.getUUID())) {
+                            p.sendSystemMessage(Component.literal("Only hunters can test the stare effect."));
+                            return 0;
+                        }
+                        stareTests.put(p.getUUID(), 0);
+                        p.sendSystemMessage(Component.literal(
+                            "Stare effect preview started for 6 seconds. You will not take damage."));
+                        return 1;
+                    }))
+                    .then(Commands.literal("redblock").executes(c -> {
+                        ServerPlayer player = c.getSource().getPlayerOrException();
+                        if (!HunterManager.isHunter(player.getUUID())) {
+                            c.getSource().sendFailure(Component.literal("Only hunters can test the Red Block Hunt."));
+                            return 0;
+                        }
+                        return RedBlockHunt.startSelfTest(player) ? 1 : 0;
+                    }))
+                    .then(Commands.literal("fog").executes(c -> {
+                        ServerPlayer p = c.getSource().getPlayerOrException();
+                        if (!HunterManager.isHunter(p.getUUID())) {
+                            p.sendSystemMessage(Component.literal("Only hunters can test the aura fog."));
+                            return 0;
+                        }
+                        fogTests.put(p.getUUID(), 0);
+                        p.sendSystemMessage(Component.literal(
+                            "Aura fog preview started for 6 seconds. It will not change your aura setting."));
+                        return 1;
+                    }))
+                    .then(Commands.literal("dummy")
+                        .executes(c -> spawnEffectTestNpc(c.getSource()))
+                        .then(Commands.literal("remove")
+                            .executes(c -> removeEffectTestNpcs(c.getSource())))))
                 .then(Commands.literal("points")
                     .executes(c -> showAngerPoints(c.getSource()))
                     .then(Commands.literal("get").executes(c -> showAngerPoints(c.getSource())))
@@ -257,7 +262,7 @@ public class HunterMod {
 
         source.sendSuccess(() -> Component.literal(
             "Spawned a stationary Hunter Effect Test NPC. Stand near it for aura fog or look at it "
-                + "for the stare curse. Use /hunter dummy remove to remove nearby test NPCs."), false);
+                + "for the stare curse. Use /hunter test dummy remove to remove nearby test NPCs."), false);
         return 1;
     }
 
