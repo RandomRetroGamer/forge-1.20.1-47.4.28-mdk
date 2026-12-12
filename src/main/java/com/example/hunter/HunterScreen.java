@@ -23,7 +23,7 @@ public class HunterScreen extends Screen {
     private boolean possessMode;
     private boolean worldMode;
     private boolean auraMode;
-    private boolean lightningMode;
+    private int worldTargetAction = -1;
 
     public HunterScreen(List<HunterNetwork.PlayerOption> players, UUID chosen,
             boolean visibleToEveryone, boolean auraEnabled, boolean stareAuraEnabled, int points) {
@@ -58,13 +58,14 @@ public class HunterScreen extends Screen {
             deleteChunkButton.active = points >= HunterManager.DELETE_CHUNK_COST;
             addRenderableWidget(deleteChunkButton);
             Button lightningButton = Button.builder(
-                Component.literal(lightningMode
-                    ? "Choose a player below"
-                    : "Strike player with lightning (50 pts)"),
-                button -> { lightningMode = !lightningMode; rebuildWidgets(); }
-            ).bounds(left + 16, top + 96, panelWidth() - 32, 20).build();
+                Component.literal("Lightning (50 pts)"),
+                button -> selectWorldAction(HunterNetwork.MODE_LIGHTNING)
+            ).bounds(left + 16, top + 96, (panelWidth() - 36) / 2, 20).build();
             lightningButton.active = points >= HunterManager.LIGHTNING_COST;
             addRenderableWidget(lightningButton);
+            addRenderableWidget(Button.builder(Component.literal("Red Block Hunt"),
+                button -> selectWorldAction(HunterNetwork.MODE_RED_BLOCK_HUNT)
+            ).bounds(left + 20 + (panelWidth() - 36) / 2, top + 96, (panelWidth() - 36) / 2, 20).build());
         } else {
         int buttonWidth = (panelWidth() - 48) / 2;
         int buttonY = top + 56;
@@ -140,11 +141,12 @@ public class HunterScreen extends Screen {
             graphics.drawString(font, "Stare curse: " + (stareAuraEnabled ? "ON" : "OFF"),
                 left + 16, top + 188, 0xFFB7C8D8);
         } else if (worldMode) {
-            graphics.drawString(font, "World abilities", left + 16, top + 132, 0xFFE0E8F0);
-            if (lightningMode) {
-                graphics.drawString(font, "Choose a player to strike with lightning.",
-                    left + 16, top + 156, 0xFFB7C8D8);
+            if (worldTargetAction != -1) {
+                graphics.drawString(font, worldTargetAction == HunterNetwork.MODE_LIGHTNING
+                    ? "Choose a player to strike with lightning." : "Choose a player for the Red Block Hunt.",
+                    left + 16, top + 124, 0xFFE0E8F0);
             } else {
+                graphics.drawString(font, "World abilities", left + 16, top + 132, 0xFFE0E8F0);
                 graphics.drawString(font, "Clears every block and non-player entity in your current chunk.",
                     left + 16, top + 156, 0xFFB7C8D8);
                 graphics.drawString(font, "Players are preserved; the chunk remains empty afterward.",
@@ -156,7 +158,7 @@ public class HunterScreen extends Screen {
                 left + 16, top + 151, 0xFFE0E8F0);
         }
 
-        if ((!worldMode && !auraMode) || lightningMode) {
+        if (!auraMode && (!worldMode || worldTargetAction != -1)) {
             int rowTop = listTop();
             int rowBottom = listBottom();
             graphics.fill(left + 14, rowTop - 2, right - 14, rowBottom, 0xFF0D121B);
@@ -173,7 +175,7 @@ public class HunterScreen extends Screen {
                     }
                     HunterNetwork.PlayerOption player = players.get(playerIndex);
                     int y = rowTop + row * ROW_HEIGHT;
-                    boolean selected = !lightningMode && player.id().equals(chosen);
+                    boolean selected = !worldMode && player.id().equals(chosen);
                     boolean hovered = mouseX >= left + 18 && mouseX <= right - 18
                         && mouseY >= y && mouseY < y + ROW_HEIGHT - 2;
                     int color = selected ? 0xFF24493E : hovered ? 0xFF283749 : 0xFF1A2431;
@@ -210,6 +212,12 @@ public class HunterScreen extends Screen {
         return "Current: invisible to everyone";
     }
 
+    private void selectWorldAction(int action) {
+        worldTargetAction = worldTargetAction == action ? -1 : action;
+        firstVisiblePlayer = 0;
+        rebuildWidgets();
+    }
+
     private void choose(int mode, UUID target) {
         HunterNetwork.sendMenuAction(mode, target);
         onClose();
@@ -228,7 +236,7 @@ public class HunterScreen extends Screen {
             return super.mouseClicked(mouseX, mouseY, button);
         }
         if (worldMode) {
-            if (!lightningMode) {
+            if (worldTargetAction == -1) {
                 return super.mouseClicked(mouseX, mouseY, button);
             }
             int rowTop = listTop();
@@ -239,7 +247,7 @@ public class HunterScreen extends Screen {
                 int row = (int) (mouseY - rowTop) / ROW_HEIGHT;
                 int playerIndex = firstVisiblePlayer + row;
                 if (row < visibleRowCount() && playerIndex < players.size()) {
-                    choose(HunterNetwork.MODE_LIGHTNING, players.get(playerIndex).id());
+                    choose(worldTargetAction, players.get(playerIndex).id());
                     return true;
                 }
             }
@@ -262,7 +270,7 @@ public class HunterScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
-        if ((!worldMode || lightningMode) && mouseX >= panelLeft()
+        if (!auraMode && (!worldMode || worldTargetAction != -1) && mouseX >= panelLeft()
                 && mouseX <= panelLeft() + panelWidth()
                 && mouseY >= listTop() && mouseY <= listBottom() && players.size() > visibleRowCount()) {
             int maxOffset = players.size() - visibleRowCount();
@@ -294,7 +302,7 @@ public class HunterScreen extends Screen {
     }
 
     private int listTop() {
-        return panelTop() + 168;
+        return panelTop() + (worldMode ? 140 : 168);
     }
 
     private int listBottom() {

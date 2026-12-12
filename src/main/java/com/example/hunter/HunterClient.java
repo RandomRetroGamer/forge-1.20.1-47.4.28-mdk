@@ -5,6 +5,8 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Camera;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.commands.Commands;
+import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.ChatFormatting;
@@ -25,6 +27,7 @@ import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.client.event.ViewportEvent;
 import net.minecraftforge.client.event.RenderGuiEvent;
+import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.event.RenderPlayerEvent;
@@ -76,6 +79,17 @@ public final class HunterClient {
     private static final long STARE_SOUND_COOLDOWN_NANOS = 30_000_000_000L;
     private static long lastStareSoundNanos;
     private static boolean stareSoundPlayed;
+    private static final ResourceLocation CURSED_EYES =
+        ResourceLocation.fromNamespaceAndPath("hunter", "textures/gui/cursed_eyes.png");
+    private static final int EYES_DURATION_TICKS = 10 * 20;
+    private static final int EYES_FADE_OUT_TICKS = 30;
+    private static final int EYES_COOLDOWN_TICKS = 60 * 20;
+    private static int eyesTicksLeft;
+    private static int eyesCooldownLeft;
+    private static UUID lastEyesTarget;
+    private static UUID activeEyesTarget;
+    private static float eyesOpacity;
+    private static float previousEyesOpacity;
     private static final CreakingModel<Player> HUNTER_PLAYER_MODEL =
         new CreakingModel<>(CreakingModel.createBodyLayer().bakeRoot());
 
@@ -121,6 +135,7 @@ public final class HunterClient {
                 return;
             }
             previousFogIntensity = fogIntensity;
+            tickCursedEyes(Minecraft.getInstance());
             fogIntensity = Mth.lerp(0.18F, fogIntensity, fogTargetIntensity);
             if (Math.abs(fogIntensity - fogTargetIntensity) < 0.0001F) {
                 fogIntensity = fogTargetIntensity;
@@ -139,6 +154,89 @@ public final class HunterClient {
                 stareTicks = 0;
                 previousFeedRows = feedRows = 0.0D;
             }
+        }
+
+        private static void tickCursedEyes(Minecraft minecraft) {
+            var player = minecraft.player;
+            if (player == null || minecraft.level == null) return;
+            previousEyesOpacity = eyesOpacity;
+            if (eyesTicksLeft > 0 || player.tickCount % 5 == 0) {
+                UUID target = findEyesTarget(minecraft);
+                if (eyesTicksLeft > 0 && activeEyesTarget != null && !activeEyesTarget.equals(target)) {
+                    eyesTicksLeft = Math.min(eyesTicksLeft, EYES_FADE_OUT_TICKS);
+                }
+                if (target != null && !target.equals(lastEyesTarget) && eyesTicksLeft == 0
+                        && eyesCooldownLeft == 0 && player.getRandom().nextInt(5) == 0) {
+                    showCursedEyes(target);
+                }
+                lastEyesTarget = target;
+            }
+            if (eyesTicksLeft > 0) {
+                if (eyesTicksLeft <= EYES_FADE_OUT_TICKS) {
+                    // Fade from the current opacity, even if the player turned away mid-fade-in.
+                    eyesOpacity *= (eyesTicksLeft - 1.0F) / eyesTicksLeft;
+                } else {
+                    eyesOpacity = Math.min(1.0F, eyesOpacity + 0.05F);
+                }
+                eyesTicksLeft--;
+            } else if (eyesCooldownLeft > 0) {
+                eyesCooldownLeft--;
+            }
+        }
+
+        private static UUID findEyesTarget(Minecraft minecraft) {
+            var player = minecraft.player;
+            if (player == null || minecraft.level == null) return null;
+            Entity closest = null;
+            double closestDistance = HunterMod.STARE_RANGE * HunterMod.STARE_RANGE;
+            if (player.isAlive() && minecraft.getCameraEntity() == player) {
+                for (var hunter : minecraft.level.getEntities(player,
+                        player.getBoundingBox().inflate(HunterMod.STARE_RANGE),
+                        entity -> entity instanceof HunterDummy || HUNTER_PLAYERS.contains(entity.getUUID()))) {
+                    double distance = player.distanceToSqr(hunter);
+                    if (distance <= closestDistance && hunter.isAlive() && !hunter.isInvisibleTo(player)
+                            && HunterMod.isLookingAt(player, hunter)) {
+                        closest = hunter;
+                        closestDistance = distance;
+                    }
+                }
+            }
+            return closest == null ? null : closest.getUUID();
+        }
+
+        private static void showCursedEyes(UUID target) {
+            activeEyesTarget = target;
+            previousEyesOpacity = eyesOpacity = 0.0F;
+            eyesTicksLeft = target == null ? 3 * 20 : EYES_DURATION_TICKS;
+            eyesCooldownLeft = EYES_COOLDOWN_TICKS;
+        }
+
+        @SubscribeEvent
+        public static void registerEyesPreview(RegisterClientCommandsEvent event) {
+            event.getDispatcher().register(Commands.literal("cursedeyes").executes(context -> {
+                showCursedEyes(findEyesTarget(Minecraft.getInstance()));
+                return 1;
+            }));
+        }
+
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOW)
+        public static void onRenderCursedEyes(RenderGuiEvent.Post event) {
+            float alpha = Mth.lerp(event.getPartialTick(), previousEyesOpacity, eyesOpacity);
+            if (alpha <= 0.0F) return;
+            GuiGraphics graphics = event.getGuiGraphics();
+            int screenWidth = graphics.guiWidth();
+            int screenHeight = graphics.guiHeight();
+            // Fit the supplied 933 x 740 artwork without stretching it.
+            float scale = Math.min(screenWidth * 0.55F / 933, screenHeight * 0.65F / 740);
+            int width = Math.round(933 * scale);
+            int height = Math.round(740 * scale);
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
+            graphics.setColor(1, 1, 1, alpha);
+            graphics.blit(CURSED_EYES, (screenWidth - width) / 2, (screenHeight - height) / 2,
+                width, height, 0, 0, 933, 740, 933, 740);
+            graphics.setColor(1, 1, 1, 1);
+            RenderSystem.disableBlend();
         }
 
         private static void spawnFogSnow(Minecraft minecraft, float intensity) {
@@ -161,6 +259,10 @@ public final class HunterClient {
         public static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
             INFECTED_CHUNKS.clear();
             HUNTER_PLAYERS.clear();
+            eyesTicksLeft = eyesCooldownLeft = 0;
+            lastEyesTarget = null;
+            activeEyesTarget = null;
+            previousEyesOpacity = eyesOpacity = 0.0F;
             stareHunterId = null;
             stareIntensity = 0.0F;
             fogIntensity = fogTargetIntensity = previousFogIntensity = 0.0F;
@@ -430,6 +532,12 @@ public final class HunterClient {
 
     public static boolean hasCursedSky() {
         return fogTargetIntensity > 0.0F;
+    }
+
+    public static float cursedSkylight(float vanillaBrightness, float partialTick) {
+        float intensity = Mth.lerp(partialTick, previousFogIntensity, fogIntensity);
+        // Vanilla's midnight skylight is 0.2; never brighten a darker environment.
+        return Mth.lerp(intensity, vanillaBrightness, Math.min(vanillaBrightness, 0.2F));
     }
 
     public static void setFogIntensity(float intensity) {

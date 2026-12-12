@@ -18,6 +18,7 @@ import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.AABB;
@@ -33,11 +34,14 @@ import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
 import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.level.block.Block;
 import net.minecraftforge.event.entity.EntityAttributeCreationEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
 
 @Mod("hunter")
 public class HunterMod {
+    private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, "hunter");
+    static final RegistryObject<Block> HUNT_MARKER = BLOCKS.register("hunt_marker", HuntMarkerBlock::new);
     private static final DeferredRegister<EntityType<?>> ENTITIES =
         DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, "hunter");
     public static final RegistryObject<EntityType<HunterDummy>> DUMMY = ENTITIES.register("effect_dummy",
@@ -45,7 +49,7 @@ public class HunterMod {
             .sized(0.8F, 2.5F).clientTrackingRange(10).build("hunter:effect_dummy"));
     public static final int FOG_RANGE = 192;
     private static final double FOG_FADE_DISTANCE = 32.0D;
-    private static final double STARE_RANGE = 30.0D;
+    static final double STARE_RANGE = 30.0D;
     private static final float STARE_DAMAGE_BASE = 4.0F;
     private static final float STARE_DAMAGE_INTENSITY_BONUS = 8.0F;
     private static final float STARE_FINISHING_DAMAGE = 40.0F;
@@ -60,6 +64,7 @@ public class HunterMod {
     public HunterMod() {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
         ENTITIES.register(modBus);
+        BLOCKS.register(modBus);
         modBus.addListener(this::registerAttributes);
         MinecraftForge.EVENT_BUS.register(this);
         HunterNetwork.register();
@@ -109,6 +114,10 @@ public class HunterMod {
                         "Stare effect preview started for 6 seconds. You will not take damage."));
                     return 1;
                 }))
+                .then(Commands.literal("redblocktest")
+                    .requires(s -> s.getEntity() instanceof ServerPlayer player
+                        && HunterManager.isHunter(player.getUUID()))
+                    .executes(c -> RedBlockHunt.startSelfTest(c.getSource().getPlayerOrException()) ? 1 : 0))
                 .then(Commands.literal("fogtest").executes(c -> {
                     ServerPlayer p = c.getSource().getPlayerOrException();
                     if (!HunterManager.isHunter(p.getUUID())) {
@@ -360,7 +369,7 @@ public class HunterMod {
         }
     }
 
-    private static boolean isLookingAt(ServerPlayer viewer, Entity hunter) {
+    static boolean isLookingAt(Player viewer, Entity hunter) {
         Vec3 toHunter = hunter.getEyePosition().subtract(viewer.getEyePosition());
         double distance = toHunter.length();
         if (distance == 0.0D) {
