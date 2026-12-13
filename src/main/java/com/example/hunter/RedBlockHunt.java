@@ -23,7 +23,7 @@ import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid = "hunter")
 public final class RedBlockHunt {
-    private static final int RADIUS = 30;
+    private static final int RADIUS = 50;
     private static final int SECONDS = 30;
     private static final int REWARD = 100;
     private static final Map<UUID, Hunt> ACTIVE = new HashMap<>();
@@ -73,6 +73,8 @@ public final class RedBlockHunt {
         ServerLevel level = target.serverLevel();
         BlockPos origin = target.blockPosition();
         RandomSource random = target.getRandom();
+        BlockPos fallback = null;
+        int fallbackCount = 0;
         for (int attempt = 0; attempt < 64; attempt++) {
             int dx = random.nextInt(2 * RADIUS + 1) - RADIUS;
             int dz = random.nextInt(2 * RADIUS + 1) - RADIUS;
@@ -100,10 +102,13 @@ public final class RedBlockHunt {
             double distance = Vec3.atCenterOf(pos).distanceToSqr(target.position());
             if (!pos.equals(origin) && distance <= RADIUS * RADIUS
                     && level.getEntities(null, new AABB(pos)).isEmpty()) {
-                return pos;
+                // Prefer the sampled destination; a wall encountered early otherwise
+                // makes the first nearby obstruction disproportionately likely.
+                if (dx == 0 && dz == 0) return pos;
+                if (random.nextInt(++fallbackCount) == 0) fallback = pos;
             }
         }
-        return null;
+        return fallback;
     }
 
     private static boolean isLoaded(ServerLevel level, BlockPos pos) {

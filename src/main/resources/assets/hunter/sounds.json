@@ -1,4 +1,7 @@
 {
+  "cursed_fog": {
+    "sounds": [{"name": "hunter:cursed_fog", "stream": true}]
+  },
   "dont_look_upon_him": {
     "sounds": ["hunter:dont_look_upon_him"]
   }

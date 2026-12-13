@@ -38,6 +38,7 @@ public final class HunterNetwork {
     static final int MODE_TOGGLE_AURA = 11;
     static final int MODE_TOGGLE_STARE_AURA = 12;
     static final int MODE_RED_BLOCK_HUNT = 13;
+    static final int MODE_ZOMBIES = 14;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         ResourceLocation.fromNamespaceAndPath("hunter", "main"),
         () -> PROTOCOL_VERSION,
@@ -451,6 +452,8 @@ public final class HunterNetwork {
                     hunter.sendSystemMessage(Component.literal(
                         "Not enough anger points (need " + HunterManager.DELETE_CHUNK_COST + ")."));
                 }
+            } else if (mode == MODE_ZOMBIES && target == null) {
+                HunterZombies.summon(hunter);
             } else if (mode == MODE_RED_BLOCK_HUNT && target != null) {
                 RedBlockHunt.start(hunter, hunter.server.getPlayerList().getPlayer(target));
             } else if (mode == MODE_LIGHTNING && target != null) {
@@ -512,3 +515,4 @@ public final class HunterNetwork {
     private HunterNetwork() {
     }
 }
+

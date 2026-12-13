@@ -60,6 +60,9 @@ public final class HunterClient {
     private static boolean menuKeyLatched;
     private static float fogIntensity;
     private static float fogTargetIntensity;
+    private static final SoundEvent FOG_SOUND = SoundEvent.createVariableRangeEvent(
+        ResourceLocation.fromNamespaceAndPath("hunter", "cursed_fog"));
+    private static SimpleSoundInstance fogMusic;
     private static float previousFogIntensity;
     private static float stareIntensity;
     private static float previousZoom;
@@ -98,11 +101,13 @@ public final class HunterClient {
         @SubscribeEvent
         public static void registerEntityLayers(EntityRenderersEvent.RegisterLayerDefinitions event) {
             event.registerLayerDefinition(CreakingModel.LAYER_LOCATION, CreakingModel::createBodyLayer);
+            event.registerLayerDefinition(HunterZombieModel.LAYER_LOCATION, HunterZombieModel::createBodyLayer);
         }
 
         @SubscribeEvent
         public static void registerEntityRenderers(EntityRenderersEvent.RegisterRenderers event) {
             event.registerEntityRenderer(HunterMod.DUMMY.get(), HunterDummyRenderer::new);
+            event.registerEntityRenderer(HunterMod.HUNTER_ZOMBIE.get(), HunterZombieRenderer::new);
         }
 
         @SubscribeEvent
@@ -113,6 +118,14 @@ public final class HunterClient {
 
     @Mod.EventBusSubscriber(modid = "hunter", value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
     public static final class ForgeBus {
+        @SubscribeEvent
+        public static void onPlaySound(net.minecraftforge.client.event.sound.PlaySoundEvent event) {
+            if (fogTargetIntensity > 0.0F && event.getSound() != null
+                    && event.getSound().getSource() == net.minecraft.sounds.SoundSource.MUSIC) {
+                event.setSound(null);
+            }
+        }
+
         @SubscribeEvent
         public static void onTick(TickEvent.ClientTickEvent event) {
             if (event.phase != TickEvent.Phase.END) {
@@ -133,6 +146,17 @@ public final class HunterClient {
             }
             if (Minecraft.getInstance().isPaused()) {
                 return;
+            }
+            Minecraft minecraft = Minecraft.getInstance();
+            if (minecraft.player != null && minecraft.level != null && fogTargetIntensity > 0.0F) {
+                minecraft.getMusicManager().stopPlaying();
+                if (fogMusic == null || !minecraft.getSoundManager().isActive(fogMusic)) {
+                    fogMusic = SimpleSoundInstance.forUI(FOG_SOUND, 1.0F);
+                    minecraft.getSoundManager().play(fogMusic);
+                }
+            } else if (fogMusic != null) {
+                minecraft.getSoundManager().stop(fogMusic);
+                fogMusic = null;
             }
             previousFogIntensity = fogIntensity;
             tickCursedEyes(Minecraft.getInstance());
@@ -221,7 +245,8 @@ public final class HunterClient {
                     }))));
         }
 
-        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOW)
+        // Draw and flush the eyes before the normal-priority red stare overlay.
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.HIGH)
         public static void onRenderCursedEyes(RenderGuiEvent.Post event) {
             float alpha = Mth.lerp(event.getPartialTick(), previousEyesOpacity, eyesOpacity);
             if (alpha <= 0.0F) return;
@@ -237,6 +262,7 @@ public final class HunterClient {
             graphics.setColor(1, 1, 1, alpha);
             graphics.blit(CURSED_EYES, (screenWidth - width) / 2, (screenHeight - height) / 2,
                 width, height, 0, 0, 933, 740, 933, 740);
+            graphics.flush();
             graphics.setColor(1, 1, 1, 1);
             RenderSystem.disableBlend();
         }
@@ -268,6 +294,10 @@ public final class HunterClient {
             stareHunterId = null;
             stareIntensity = 0.0F;
             fogIntensity = fogTargetIntensity = previousFogIntensity = 0.0F;
+            if (fogMusic != null) {
+                Minecraft.getInstance().getSoundManager().stop(fogMusic);
+                fogMusic = null;
+            }
             previousZoom = stareZoom = 0.0F;
             previousFeedRows = feedRows = 0.0D;
         }
@@ -817,3 +847,4 @@ public final class HunterClient {
     private HunterClient() {
     }
 }
+

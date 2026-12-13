@@ -47,6 +47,9 @@ public class HunterMod {
     public static final RegistryObject<EntityType<HunterDummy>> DUMMY = ENTITIES.register("effect_dummy",
         () -> EntityType.Builder.of(HunterDummy::new, MobCategory.MISC)
             .sized(0.8F, 2.5F).clientTrackingRange(10).build("hunter:effect_dummy"));
+    public static final RegistryObject<EntityType<HunterZombie>> HUNTER_ZOMBIE = ENTITIES.register("hunter_zombie",
+        () -> EntityType.Builder.of(HunterZombie::new, MobCategory.MONSTER)
+            .sized(0.6F, 1.95F).clientTrackingRange(10).build("hunter:hunter_zombie"));
     public static final int FOG_RANGE = 192;
     private static final double FOG_FADE_DISTANCE = 32.0D;
     static final double STARE_RANGE = 30.0D;
@@ -72,6 +75,7 @@ public class HunterMod {
 
     private void registerAttributes(EntityAttributeCreationEvent event) {
         event.put(DUMMY.get(), Villager.createAttributes().build());
+        event.put(HUNTER_ZOMBIE.get(), net.minecraft.world.entity.monster.Zombie.createAttributes().build());
     }
 
     @SubscribeEvent
@@ -433,3 +437,4 @@ public class HunterMod {
         }
     }
 }
+
