@@ -12,7 +12,7 @@ import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
 
 @ForgeVoicechatPlugin
 public class HunterVoicePlugin implements VoicechatPlugin {
-    private VoicechatServerApi api;
+    private volatile VoicechatServerApi api;
 
     @Override public String getPluginId() { return "hunter"; }
 

@@ -10,10 +10,10 @@ import net.minecraft.network.chat.Component;
 public class HunterScreen extends Screen {
     private static final int PANEL_WIDTH = 420, PANEL_HEIGHT = 380, ROW_HEIGHT = 24;
     private enum Tab { VISIBILITY, PLAYERS, WORLD, AURA }
-    private final List<HunterNetwork.PlayerOption> players;
-    private final UUID chosen;
-    private final boolean visibleToEveryone, auraEnabled, stareAuraEnabled;
-    private final int points;
+    private List<HunterNetwork.PlayerOption> players;
+    private UUID chosen;
+    private boolean visibleToEveryone, auraEnabled, stareAuraEnabled;
+    private int points;
     private Tab tab = Tab.VISIBILITY;
     private int targetAction = -1, firstVisiblePlayer;
 
@@ -26,6 +26,18 @@ public class HunterScreen extends Screen {
         this.auraEnabled = auraEnabled;
         this.stareAuraEnabled = stareAuraEnabled;
         this.points = points;
+    }
+
+    public void updateState(List<HunterNetwork.PlayerOption> players, UUID chosen,
+            boolean visibleToEveryone, boolean auraEnabled, boolean stareAuraEnabled, int points) {
+        this.players = List.copyOf(players);
+        this.chosen = chosen;
+        this.visibleToEveryone = visibleToEveryone;
+        this.auraEnabled = auraEnabled;
+        this.stareAuraEnabled = stareAuraEnabled;
+        this.points = points;
+        firstVisiblePlayer = Math.min(firstVisiblePlayer, Math.max(0, players.size() - visibleRowCount()));
+        rebuildWidgets();
     }
 
     @Override
@@ -148,7 +160,7 @@ public class HunterScreen extends Screen {
             .map(player -> "Current: visible only to " + player.name()).findFirst().orElse("Current: selected player is offline");
         return "Current: invisible to everyone";
     }
-    private void choose(int mode, UUID target) { HunterNetwork.sendMenuAction(mode, target); onClose(); }
+    private void choose(int mode, UUID target) { HunterNetwork.sendMenuAction(mode, target); }
     private boolean showPlayers() { return tab == Tab.VISIBILITY || (tab == Tab.PLAYERS && targetAction != -1); }
     @Override
     public boolean mouseClicked(double x, double y, int button) {

@@ -44,7 +44,7 @@ public final class AngerEvents {
         } else {
             return;
         }
-        AngerData.get(killer.server).add(points);
+        AngerData.get(killer.server).addPlayerPoints(points);
     }
 
     @SubscribeEvent

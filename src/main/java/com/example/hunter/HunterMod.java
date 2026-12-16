@@ -17,11 +17,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.AABB;
+import net.minecraftforge.event.server.ServerStoppedEvent;
 import org.joml.Vector3f;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
@@ -42,6 +41,7 @@ import net.minecraftforge.eventbus.api.IEventBus;
 public class HunterMod {
     private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, "hunter");
     static final RegistryObject<Block> HUNT_MARKER = BLOCKS.register("hunt_marker", HuntMarkerBlock::new);
+    static final RegistryObject<Block> CORRUPTED_BLOCK = BLOCKS.register("corrupted_block", CorruptedBlock::new);
     private static final DeferredRegister<EntityType<?>> ENTITIES =
         DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, "hunter");
     public static final RegistryObject<EntityType<HunterDummy>> DUMMY = ENTITIES.register("effect_dummy",
@@ -63,9 +63,10 @@ public class HunterMod {
     private final Map<UUID, Integer> fogTests = new HashMap<>();
     private final Map<UUID, Float> lastFogIntensity = new HashMap<>();
     private final Map<UUID, Float> lastStareIntensity = new HashMap<>();
+    private int infectionTestTicksRemaining;
     private final Map<UUID, UUID> lastStareHunter = new HashMap<>();
-    public HunterMod() {
-        IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
+    public HunterMod(FMLJavaModLoadingContext context) {
+        IEventBus modBus = context.getModEventBus();
         ENTITIES.register(modBus);
         BLOCKS.register(modBus);
         modBus.addListener(this::registerAttributes);
@@ -91,7 +92,6 @@ public class HunterMod {
                 .then(Commands.literal("remove").requires(s -> s.hasPermission(2))
                     .then(Commands.argument("player", EntityArgument.player()).executes(c -> {
                         ServerPlayer p = EntityArgument.getPlayer(c, "player");
-                        HunterManager.setChosen(p, null);
                         HunterManager.removeHunter(p);
                         return 1;
                     })))
@@ -108,6 +108,21 @@ public class HunterMod {
                     return 1;
                 }))
                 .then(Commands.literal("test")
+                    .then(Commands.literal("infection").executes(c -> {
+                        ServerPlayer player = c.getSource().getPlayerOrException();
+                        if (!HunterManager.isHunter(player.getUUID())) {
+                            c.getSource().sendFailure(Component.literal("Only hunters can start the infection test."));
+                            return 0;
+                        }
+                        if (infectionTestTicksRemaining > 0) {
+                            c.getSource().sendFailure(Component.literal("An infection test is already running."));
+                            return 0;
+                        }
+                        infectionTestTicksRemaining = 30 * 20;
+                        player.sendSystemMessage(Component.literal(
+                            "Infection test started: 10 anger per second for 30 seconds. Delete a chunk first."));
+                        return 1;
+                    }))
                     .then(Commands.literal("stare").executes(c -> {
                         ServerPlayer p = c.getSource().getPlayerOrException();
                         if (!HunterManager.isHunter(p.getUUID())) {
@@ -138,7 +153,8 @@ public class HunterMod {
                             "Aura fog preview started for 6 seconds. It will not change your aura setting."));
                         return 1;
                     }))
-                    .then(Commands.literal("dummy")
+                    .then(Commands.literal("dummy").requires(s -> s.hasPermission(2)
+                        || (s.getEntity() instanceof ServerPlayer p && HunterManager.isHunter(p.getUUID())))
                         .executes(c -> spawnEffectTestNpc(c.getSource()))
                         .then(Commands.literal("remove")
                             .executes(c -> removeEffectTestNpcs(c.getSource())))))
@@ -170,15 +186,10 @@ public class HunterMod {
     public void onLogin(PlayerEvent.PlayerLoggedInEvent e) {
         if (e.getEntity() instanceof ServerPlayer player) {
             HunterManager.restoreHunter(player);
+            HunterNetwork.sendHunterEffects(player);
             HunterNetwork.sendHunterAppearancesTo(player);
             if (HunterManager.isHunter(player.getUUID())) {
                 HunterNetwork.broadcastHunterAppearance(player.getUUID(), true);
-            }
-            HunterNetwork.sendAuraStatesTo(player);
-            if (HunterManager.isAuraEnabled(player)) {
-                HunterNetwork.broadcastAuraState(player);
-            }
-            if (HunterManager.isHunter(player.getUUID())) {
                 player.sendSystemMessage(Component.literal(
                     "The world's anger: " + AngerData.get(player.server).get() + " points."
                 ));
@@ -188,35 +199,52 @@ public class HunterMod {
 
     @SubscribeEvent
     public void onAuraFogTick(TickEvent.ServerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || event.getServer().getTickCount() % 5 != 0) {
+        if (event.phase != TickEvent.Phase.END) return;
+        AngerData anger = AngerData.get(event.getServer());
+        anger.tickDeletions(event.getServer());
+        if (infectionTestTicksRemaining > 0) {
+            infectionTestTicksRemaining--;
+            if (infectionTestTicksRemaining % 20 == 0) {
+                anger.addPlayerPoints(10);
+                if (infectionTestTicksRemaining == 0) {
+                    event.getServer().getPlayerList().broadcastSystemMessage(
+                        Component.literal("Infection test complete: 300 anger awarded."), false);
+                }
+            }
+        }
+        anger.tickInfections(event.getServer());
+        if (event.getServer().getTickCount() % 5 != 0) {
             return;
         }
-        HunterManager.tickChunkDeletions(event.getServer());
         List<ServerPlayer> onlinePlayers = event.getServer().getPlayerList().getPlayers();
-        List<ServerPlayer> fogHunters = onlinePlayers.stream()
-            .filter(player -> HunterManager.isHunter(player.getUUID())
-                && HunterManager.isAuraEnabled(player))
-            .toList();
-        List<ServerPlayer> stareHunters = onlinePlayers.stream()
-            .filter(player -> HunterManager.isHunter(player.getUUID())
-                && HunterManager.isStareAuraEnabled(player))
-            .toList();
+        List<Entity> fogSources = new ArrayList<>();
+        List<Entity> stareSources = new ArrayList<>();
+        for (ServerPlayer player : onlinePlayers) {
+            if (HunterManager.isHunter(player.getUUID()) && player.isAlive()) {
+                collectSources(player, fogSources, stareSources);
+            }
+        }
+        for (HunterDummy dummy : HunterDummy.LOADED) {
+            if (dummy.isAlive() && HunterManager.isEffectTestNpc(dummy)) {
+                collectSources(dummy, fogSources, stareSources);
+            }
+        }
 
         for (ServerPlayer viewer : onlinePlayers) {
             float strongestAura = 0.0F;
-            List<Entity> fogSources = new ArrayList<>(fogHunters);
-            fogSources.addAll(nearbyEffectTestNpcs(viewer, FOG_RANGE));
             for (Entity hunter : fogSources) {
                 if (hunter == viewer || hunter.level() != viewer.serverLevel()) {
                     continue;
                 }
-                double distance = viewer.distanceTo(hunter);
-                if (distance > FOG_RANGE) {
+                double distanceSq = viewer.distanceToSqr(hunter);
+                if (distanceSq > FOG_RANGE * FOG_RANGE) {
                     continue;
                 }
+                double distance = Math.sqrt(distanceSq);
                 float proximity = (float) Math.min(1.0D, (FOG_RANGE - distance) / FOG_FADE_DISTANCE);
                 float smoothProximity = proximity * proximity * (3.0F - 2.0F * proximity);
                 strongestAura = Math.max(strongestAura, smoothProximity);
+                if (strongestAura == 1.0F) break;
             }
             if (fogTests.containsKey(viewer.getUUID())) {
                 updateFogTest(viewer);
@@ -226,22 +254,14 @@ public class HunterMod {
             if (stareTests.containsKey(viewer.getUUID())) {
                 updateStareTest(viewer);
             } else {
-                List<Entity> stareSources = new ArrayList<>(stareHunters);
-                stareSources.addAll(nearbyEffectTestNpcs(viewer, STARE_RANGE));
                 updateStareAura(viewer, stareSources);
             }
         }
     }
 
-    private static List<Entity> nearbyEffectTestNpcs(ServerPlayer viewer, double range) {
-        AABB bounds = viewer.getBoundingBox().inflate(range);
-        List<Entity> sources = new ArrayList<>();
-        for (LivingEntity entity : viewer.serverLevel().getEntitiesOfClass(
-                LivingEntity.class, bounds,
-                candidate -> HunterManager.isEffectTestNpc(candidate) && candidate.isAlive())) {
-            sources.add(entity);
-        }
-        return sources;
+    private static void collectSources(Entity source, List<Entity> fog, List<Entity> stare) {
+        if (HunterManager.isAuraEnabled(source)) fog.add(source);
+        if (HunterManager.isStareAuraEnabled(source)) stare.add(source);
     }
 
     private static int spawnEffectTestNpc(CommandSourceStack source) throws CommandSyntaxException {
@@ -262,7 +282,10 @@ public class HunterMod {
         npc.setCustomName(Component.literal("Hunter Effect Test NPC"));
         npc.setCustomNameVisible(true);
         HunterManager.configureEffectTestNpc(npc);
-        player.serverLevel().addFreshEntity(npc);
+        if (!player.serverLevel().addFreshEntity(npc)) {
+            source.sendFailure(Component.literal("Could not spawn the hunter effect test NPC."));
+            return 0;
+        }
 
         source.sendSuccess(() -> Component.literal(
             "Spawned a stationary Hunter Effect Test NPC. Stand near it for aura fog or look at it "
@@ -272,8 +295,8 @@ public class HunterMod {
 
     private static int removeEffectTestNpcs(CommandSourceStack source) throws CommandSyntaxException {
         ServerPlayer player = source.getPlayerOrException();
-        List<LivingEntity> npcs = player.serverLevel().getEntitiesOfClass(
-            LivingEntity.class, player.getBoundingBox().inflate(64.0D),
+        List<HunterDummy> npcs = player.serverLevel().getEntitiesOfClass(
+            HunterDummy.class, player.getBoundingBox().inflate(64.0D),
             HunterManager::isEffectTestNpc);
         npcs.forEach(Entity::discard);
         source.sendSuccess(() -> Component.literal(
@@ -330,20 +353,18 @@ public class HunterMod {
 
     private void updateStareAura(ServerPlayer viewer, List<Entity> stareHunters) {
         Entity staredHunter = null;
-        double closestDistance = Double.MAX_VALUE;
+        double closestDistanceSq = Double.MAX_VALUE;
         for (Entity hunter : stareHunters) {
-            if (hunter == viewer || !HunterManager.isEffectSource(hunter)
-                    || !HunterManager.isStareAuraEnabled(hunter)
-                    || hunter.level() != viewer.serverLevel()
-                    || HunterManager.shouldHide(hunter, viewer)) {
+            if (hunter == viewer || hunter.level() != viewer.serverLevel()) {
                 continue;
             }
-            double distance = viewer.distanceTo(hunter);
-            if (distance > STARE_RANGE || distance >= closestDistance || !isLookingAt(viewer, hunter)) {
+            double distanceSq = viewer.distanceToSqr(hunter);
+            if (distanceSq > STARE_RANGE * STARE_RANGE || distanceSq >= closestDistanceSq
+                    || HunterManager.shouldHide(hunter, viewer) || !isLookingAt(viewer, hunter)) {
                 continue;
             }
             staredHunter = hunter;
-            closestDistance = distance;
+            closestDistanceSq = distanceSq;
         }
 
         StareProgress progress = stareProgress.get(viewer.getUUID());
@@ -415,16 +436,33 @@ public class HunterMod {
         if (e.getOriginal() instanceof ServerPlayer original
                 && e.getEntity() instanceof ServerPlayer clone) {
             HunterManager.copyHunterStatus(original, clone);
+            stareProgress.remove(clone.getUUID());
             if (HunterManager.isHunter(clone.getUUID())) {
                 HunterNetwork.broadcastHunterAppearance(clone.getUUID(), true);
             }
         }
     }
 
-    // If the chosen player leaves, go back to invisible/silent
     @SubscribeEvent
+    public void onServerStopped(ServerStoppedEvent event) {
+        HunterManager.resetSession();
+        HunterPossession.resetSession();
+        HunterDummy.LOADED.clear();
+        infectionTestTicksRemaining = 0;
+        stareProgress.clear();
+        stareTests.clear();
+        fogTests.clear();
+        lastFogIntensity.clear();
+        lastStareIntensity.clear();
+        lastStareHunter.clear();
+    }
+
+    // If the chosen player leaves, go back to invisible/silent
+    @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
     public void onLogout(PlayerEvent.PlayerLoggedOutEvent e) {
+        if (!(e.getEntity() instanceof ServerPlayer player)) return;
         UUID leaving = e.getEntity().getUUID();
+        HunterManager.disconnect(leaving);
         stareProgress.remove(leaving);
         stareTests.remove(leaving);
         fogTests.remove(leaving);
@@ -432,7 +470,7 @@ public class HunterMod {
         lastStareIntensity.remove(leaving);
         lastStareHunter.remove(leaving);
         for (UUID h : HunterManager.huntersChoosing(leaving)) {
-            ServerPlayer hp = e.getEntity().getServer().getPlayerList().getPlayer(h);
+            ServerPlayer hp = player.server.getPlayerList().getPlayer(h);
             if (hp != null) HunterManager.setChosen(hp, null);
         }
     }

@@ -21,7 +21,7 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = "hunter", bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class HunterAuraEvents {
     private static final int TRAIL_PARTICLES_PER_STEP = 12;
-    private static final int TRAIL_SMOKE_PARTICLES_PER_BLOCK = 1;
+    private static final int TRAIL_SMOKE_PARTICLES_PER_STEP = 16;
     private static final ParticleOptions BLACK_DUST =
         new BlockParticleOption(ParticleTypes.FALLING_DUST, Blocks.BLACK_CONCRETE.defaultBlockState());
     private static final ParticleOptions TRAIL_SMOKE = ParticleTypes.LARGE_SMOKE;
@@ -66,25 +66,18 @@ public final class HunterAuraEvents {
                 || !previous.block.equals(trailBlock);
             if (enteredBlock) {
                 LAST_TRAIL_POSITIONS.put(playerId, new LastTrailPosition(level.dimension(), trailBlock.immutable()));
-            }
-            if (enteredBlock) {
+                // One particle cloud per type, centered on the 4x4 footprint.
+                double x = trailBlock.getX() + 1.0;
+                double z = trailBlock.getZ() + 1.0;
+                sendTrail(player, level, BLACK_DUST, x, trailBlock.getY() + 1.02, z,
+                    TRAIL_PARTICLES_PER_STEP, 1.0, 0.02, 1.0, 0.01);
+                sendTrail(player, level, TRAIL_SMOKE, x, trailBlock.getY() + 1.05, z,
+                    TRAIL_SMOKE_PARTICLES_PER_STEP, 1.0, 0.03, 1.0, 0.01);
                 HunterTrailData trailData = HunterTrailData.get(level);
-                int blockIndex = 0;
                 for (int offsetX = -1; offsetX <= 2; offsetX++) {
                     for (int offsetZ = -1; offsetZ <= 2; offsetZ++) {
                         BlockPos trailPos = trailBlock.offset(offsetX, 0, offsetZ);
-                        if (enteredBlock) {
-                            int particleCount = TRAIL_PARTICLES_PER_STEP / 16
-                                + (blockIndex < TRAIL_PARTICLES_PER_STEP % 16 ? 1 : 0);
-                            sendTrail(player, level, BLACK_DUST,
-                                trailPos.getX() + 0.5, trailPos.getY() + 1.02, trailPos.getZ() + 0.5,
-                                particleCount, 0.3, 0.02, 0.3, 0.01);
-                            sendTrail(player, level, TRAIL_SMOKE,
-                                trailPos.getX() + 0.5, trailPos.getY() + 1.05, trailPos.getZ() + 0.5,
-                                TRAIL_SMOKE_PARTICLES_PER_BLOCK, 0.2, 0.03, 0.2, 0.01);
-                        }
                         trailData.blacken(level, trailPos, playerId);
-                        blockIndex++;
                     }
                 }
             }
@@ -111,7 +104,6 @@ public final class HunterAuraEvents {
         }
     }
 
-    // ADD IT HERE
     private static void sendTrail(ServerPlayer hunter, ServerLevel level, ParticleOptions p,
             double x, double y, double z, int count, double dx, double dy, double dz, double speed) {
         if (HunterManager.appearsToEveryone(hunter.getUUID())) {

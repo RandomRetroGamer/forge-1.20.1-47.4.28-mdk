@@ -5,6 +5,8 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "mixins.hunter.refmap.json",
   "mixins": [
+    "ChunkMapAccessor",
+    "TrackedEntityInvoker",
     "TrackedEntityMixin"
   ],
   "client": [

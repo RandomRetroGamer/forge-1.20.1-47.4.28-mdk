@@ -17,7 +17,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class HunterNetwork {
-    private static final String PROTOCOL_VERSION = "1";
+    private static final String PROTOCOL_VERSION = "3";
     private static final int OPEN_SCREEN_PACKET = 0;
     private static final int MENU_ACTION_PACKET = 1;
     private static final int CHUNK_INFECTION_PACKET = 5;
@@ -47,6 +47,11 @@ public final class HunterNetwork {
     );
 
     public static void register() {
+        CHANNEL.messageBuilder(HunterEffectsPacket.class, 8, NetworkDirection.PLAY_TO_CLIENT)
+            .encoder(HunterEffectsPacket::encode)
+            .decoder(HunterEffectsPacket::decode)
+            .consumerMainThread(HunterEffectsPacket::handle)
+            .add();
         CHANNEL.messageBuilder(OpenScreenPacket.class, OPEN_SCREEN_PACKET, NetworkDirection.PLAY_TO_CLIENT)
             .encoder(OpenScreenPacket::encode)
             .decoder(OpenScreenPacket::decode)
@@ -93,6 +98,10 @@ public final class HunterNetwork {
     }
 
     public static void openMenu(ServerPlayer hunter) {
+        sendMenu(hunter, false);
+    }
+
+    private static void sendMenu(ServerPlayer hunter, boolean refresh) {
         List<PlayerOption> players = hunter.server.getPlayerList().getPlayers().stream()
             .filter(player -> !player.getUUID().equals(hunter.getUUID()))
             .map(player -> new PlayerOption(player.getUUID(), player.getGameProfile().getName()))
@@ -103,23 +112,8 @@ public final class HunterNetwork {
             HunterManager.appearsToEveryone(hunter.getUUID()),
             HunterManager.isAuraEnabled(hunter),
             HunterManager.isStareAuraEnabled(hunter),
-            AngerData.get(hunter.server).get()
+            AngerData.get(hunter.server).get(), refresh
         ));
-    }
-
-    public static void broadcastAuraState(ServerPlayer hunter) {
-        CHANNEL.send(PacketDistributor.ALL.noArg(), new AuraStatePacket(
-            hunter.getUUID(), HunterManager.isAuraEnabled(hunter)
-        ));
-    }
-
-    public static void sendAuraStatesTo(ServerPlayer viewer) {
-        for (ServerPlayer hunter : viewer.server.getPlayerList().getPlayers()) {
-            if (HunterManager.isHunter(hunter.getUUID()) && HunterManager.isAuraEnabled(hunter)) {
-                CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
-                    new AuraStatePacket(hunter.getUUID(), true));
-            }
-        }
     }
 
     public static void broadcastHunterAppearance(UUID playerId, boolean isHunter) {
@@ -129,7 +123,7 @@ public final class HunterNetwork {
 
     public static void sendHunterAppearancesTo(ServerPlayer viewer) {
         for (ServerPlayer hunter : viewer.server.getPlayerList().getPlayers()) {
-            if (HunterManager.isHunter(hunter.getUUID())) {
+            if (hunter != viewer && HunterManager.isHunter(hunter.getUUID())) {
                 CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
                     new HunterAppearancePacket(hunter.getUUID(), true));
             }
@@ -140,22 +134,44 @@ public final class HunterNetwork {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new FogStatePacket(intensity));
     }
 
+    public static void sendHunterEffects(ServerPlayer player) {
+        boolean hunter = HunterManager.isHunter(player.getUUID());
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new HunterEffectsPacket(
+            hunter, hunter && HunterManager.isAuraEnabled(player),
+            hunter && HunterManager.isStareAuraEnabled(player)));
+    }
+
+    private record HunterEffectsPacket(boolean hunter, boolean fog, boolean stare) {
+        private void encode(FriendlyByteBuf buffer) {
+            buffer.writeBoolean(hunter);
+            buffer.writeBoolean(fog);
+            buffer.writeBoolean(stare);
+        }
+
+        private static HunterEffectsPacket decode(FriendlyByteBuf buffer) {
+            return new HunterEffectsPacket(buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean());
+        }
+
+        private void handle(Supplier<NetworkEvent.Context> context) {
+            context.get().setPacketHandled(true);
+            DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
+                () -> () -> HunterClient.setHunterEffects(hunter, fog, stare));
+        }
+    }
+
     public static void sendStareState(ServerPlayer viewer, float intensity, UUID hunterId) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
             new StareStatePacket(intensity, hunterId));
     }
 
-    public static void broadcastChunkInfection(ServerPlayer source, int chunkX, int chunkZ) {
-        broadcastChunkInfection(source.serverLevel().dimension().location(), chunkX, chunkZ);
-    }
-
-    public static void broadcastChunkInfection(ResourceLocation dimension, int chunkX, int chunkZ) {
-        CHANNEL.send(PacketDistributor.ALL.noArg(), new ChunkInfectionPacket(dimension, chunkX, chunkZ));
+    public static void broadcastChunkInfection(net.minecraft.server.level.ServerLevel level, int chunkX, int chunkZ) {
+        CHANNEL.send(PacketDistributor.DIMENSION.with(level::dimension),
+            new ChunkInfectionPacket(level.dimension().location(), chunkX, chunkZ));
     }
 
     public static void broadcastChunkDeletionStart(ServerPlayer source, int chunkX, int chunkZ,
             int durationTicks) {
-        CHANNEL.send(PacketDistributor.ALL.noArg(), new ChunkDeletionStartPacket(
+        CHANNEL.send(PacketDistributor.DIMENSION.with(source.serverLevel()::dimension), new ChunkDeletionStartPacket(
             source.serverLevel().dimension().location(), chunkX, chunkZ, durationTicks));
     }
 
@@ -167,7 +183,7 @@ public final class HunterNetwork {
     }
 
     private record OpenScreenPacket(List<PlayerOption> players, UUID chosen,
-            boolean visibleToEveryone, boolean auraEnabled, boolean stareAuraEnabled, int points) {
+            boolean visibleToEveryone, boolean auraEnabled, boolean stareAuraEnabled, int points, boolean refresh) {
         private void encode(FriendlyByteBuf buffer) {
             buffer.writeBoolean(chosen != null);
             if (chosen != null) {
@@ -182,6 +198,7 @@ public final class HunterNetwork {
                 buffer.writeUtf(player.name(), 64);
             }
             buffer.writeVarInt(points);
+            buffer.writeBoolean(refresh);
         }
 
         private static OpenScreenPacket decode(FriendlyByteBuf buffer) {
@@ -199,7 +216,7 @@ public final class HunterNetwork {
             }
             int points = buffer.readVarInt();
             return new OpenScreenPacket(
-                players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points);
+                players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points, buffer.readBoolean());
         }
 
         private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
@@ -207,7 +224,7 @@ public final class HunterNetwork {
             context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
                 net.minecraftforge.api.distmarker.Dist.CLIENT,
                 () -> () -> HunterClient.openHunterScreen(
-                    players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points)
+                    players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points, refresh)
             ));
             context.setPacketHandled(true);
         }
@@ -360,7 +377,14 @@ public final class HunterNetwork {
 
         private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
             NetworkEvent.Context context = contextSupplier.get();
-            context.enqueueWork(() -> apply(context.getSender()));
+            context.enqueueWork(() -> {
+                ServerPlayer sender = context.getSender();
+                try {
+                    apply(sender);
+                } finally {
+                    if (sender != null && HunterManager.isHunter(sender.getUUID())) sendMenu(sender, true);
+                }
+            });
             context.setPacketHandled(true);
         }
 
@@ -450,7 +474,7 @@ public final class HunterNetwork {
                             + HunterManager.DELETE_CHUNK_COST + " anger points."));
                 } else {
                     hunter.sendSystemMessage(Component.literal(
-                        "Not enough anger points (need " + HunterManager.DELETE_CHUNK_COST + ")."));
+                        "Chunk already queued or not enough anger points (need " + HunterManager.DELETE_CHUNK_COST + ")."));
                 }
             } else if (mode == MODE_ZOMBIES && target == null) {
                 HunterZombies.summon(hunter);
@@ -474,7 +498,6 @@ public final class HunterNetwork {
             } else if (mode == MODE_TOGGLE_AURA && target == null) {
                 boolean enabled = !HunterManager.isAuraEnabled(hunter);
                 HunterManager.setAuraEnabled(hunter, enabled);
-                broadcastAuraState(hunter);
                 hunter.sendSystemMessage(Component.literal(
                     enabled ? "Hunter aura fog enabled." : "Hunter aura fog disabled."
                 ));

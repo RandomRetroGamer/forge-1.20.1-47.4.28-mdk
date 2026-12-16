@@ -65,6 +65,13 @@ public final class HunterClient {
     private static SimpleSoundInstance fogMusic;
     private static float previousFogIntensity;
     private static float stareIntensity;
+    private static boolean showHunterEffects, hunterFogEnabled, hunterStareEnabled;
+
+    public static void setHunterEffects(boolean hunter, boolean fog, boolean stare) {
+        showHunterEffects = hunter;
+        hunterFogEnabled = fog;
+        hunterStareEnabled = stare;
+    }
     private static float previousZoom;
     private static float stareZoom;
     private static UUID stareHunterId;
@@ -285,6 +292,7 @@ public final class HunterClient {
 
         @SubscribeEvent
         public static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+            showHunterEffects = hunterFogEnabled = hunterStareEnabled = false;
             INFECTED_CHUNKS.clear();
             HUNTER_PLAYERS.clear();
             eyesTicksLeft = eyesCooldownLeft = 0;
@@ -300,6 +308,19 @@ public final class HunterClient {
             }
             previousZoom = stareZoom = 0.0F;
             previousFeedRows = feedRows = 0.0D;
+        }
+
+        @SubscribeEvent
+        public static void onRenderHunterEffects(RenderGuiEvent.Post event) {
+            Minecraft minecraft = Minecraft.getInstance();
+            if (!showHunterEffects || minecraft.options.hideGui) return;
+            String fog = "Cursed Fog: " + (hunterFogEnabled ? "ON" : "OFF");
+            String stare = "Stare: " + (hunterStareEnabled ? "ON" : "OFF");
+            int right = event.getGuiGraphics().guiWidth() - 8;
+            event.getGuiGraphics().drawString(minecraft.font, fog, right - minecraft.font.width(fog), 8,
+                hunterFogEnabled ? 0x55FF55 : 0xAAAAAA);
+            event.getGuiGraphics().drawString(minecraft.font, stare, right - minecraft.font.width(stare), 20,
+                hunterStareEnabled ? 0x55FF55 : 0xAAAAAA);
         }
 
         @SubscribeEvent
@@ -439,18 +460,13 @@ public final class HunterClient {
             int maxBuildHeight = minecraft.level.getMaxBuildHeight();
             ResourceLocation dimension = minecraft.level.dimension().location();
             long gameTime = minecraft.level.getGameTime();
-            float animationTime = gameTime + event.getPartialTick();
             Iterator<Map.Entry<InfectedChunk, ChunkEffect>> effects = INFECTED_CHUNKS.entrySet().iterator();
             while (effects.hasNext()) {
                 Map.Entry<InfectedChunk, ChunkEffect> entry = effects.next();
                 InfectedChunk infected = entry.getKey();
                 ChunkEffect effect = entry.getValue();
-                if (!dimension.equals(infected.dimension())) {
-                    continue;
-                }
-
                 long elapsed = gameTime - effect.startTick();
-                if (elapsed >= effect.chargeTicks() + CHUNK_WIGGLE_TICKS) {
+                if (!dimension.equals(infected.dimension()) || elapsed >= effect.chargeTicks() + CHUNK_WIGGLE_TICKS) {
                     effects.remove();
                     continue;
                 }
@@ -458,7 +474,10 @@ public final class HunterClient {
                 double centerX = infected.chunkX() * 16.0D + 8.0D;
                 double centerZ = infected.chunkZ() * 16.0D + 8.0D;
                 if (Math.abs(centerX - cameraPosition.x) > 144.0D
-                        || Math.abs(centerZ - cameraPosition.z) > 144.0D) {
+                        || Math.abs(centerZ - cameraPosition.z) > 144.0D
+                        || !event.getFrustum().isVisible(new net.minecraft.world.phys.AABB(
+                            centerX - 12, minBuildHeight - 1, centerZ - 12,
+                            centerX + 12, maxBuildHeight + 1, centerZ + 12))) {
                     continue;
                 }
 
@@ -470,6 +489,7 @@ public final class HunterClient {
                     continue;
                 }
 
+                float animationTime = elapsed + event.getPartialTick();
                 int segmentIndex = 0;
                 for (Segment segment : effect.pattern().segments()) {
                     // The highest joints buckle first; lower branches follow the wave.
@@ -545,7 +565,13 @@ public final class HunterClient {
     }
 
     public static void openHunterScreen(List<HunterNetwork.PlayerOption> players, UUID chosen,
-            boolean visibleToEveryone, boolean auraEnabled, boolean stareAuraEnabled, int points) {
+            boolean visibleToEveryone, boolean auraEnabled, boolean stareAuraEnabled, int points, boolean refresh) {
+        if (refresh) {
+            if (Minecraft.getInstance().screen instanceof HunterScreen screen) {
+                screen.updateState(players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points);
+            }
+            return;
+        }
         Minecraft.getInstance().setScreen(
             new HunterScreen(players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points));
     }
@@ -599,8 +625,9 @@ public final class HunterClient {
 
     public static void addInfectedChunk(ResourceLocation dimension, int chunkX, int chunkZ) {
         InfectedChunk chunk = new InfectedChunk(dimension, chunkX, chunkZ);
+        ChunkEffect previous = INFECTED_CHUNKS.get(chunk);
         INFECTED_CHUNKS.put(chunk, new ChunkEffect(
-            InfectionPattern.create(chunk), clientGameTime(), 0));
+            previous == null ? InfectionPattern.create(chunk) : previous.pattern(), clientGameTime(), 0));
     }
 
     private static long clientGameTime() {
@@ -674,8 +701,8 @@ public final class HunterClient {
     }
 
     private static float twitch(float time, float phase, float fastSpeed, float amount) {
-        return (float) (Math.sin(time * fastSpeed + phase) * amount
-            + Math.sin(time * (fastSpeed * 2.7F) + phase * 1.9F) * amount * 0.35F);
+        return Mth.sin(time * fastSpeed + phase) * amount
+            + Mth.sin(time * (fastSpeed * 2.7F) + phase * 1.9F) * amount * 0.35F;
     }
 
     private record InfectedChunk(ResourceLocation dimension, int chunkX, int chunkZ) {

@@ -1,0 +1,5 @@
+{
+  "variants": {
+    "": { "model": "hunter:block/corrupted_block" }
+  }
+}

@@ -1,6 +1,5 @@
 package com.example.hunter;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,6 +24,11 @@ public final class HunterPossession {
     // Voice-chat callbacks may run independently of the Minecraft server tick.
     private static final Map<UUID, Session> BY_HUNTER = new ConcurrentHashMap<>();
     private static final Map<UUID, UUID> HUNTER_BY_VICTIM = new ConcurrentHashMap<>();
+
+    static void resetSession() {
+        BY_HUNTER.clear();
+        HUNTER_BY_VICTIM.clear();
+    }
 
     public static boolean isPossessing(UUID hunter) { return BY_HUNTER.containsKey(hunter); }
     public static boolean isPossessed(UUID victim) { return HUNTER_BY_VICTIM.containsKey(victim); }
@@ -73,6 +77,8 @@ public final class HunterPossession {
         }
         ServerPlayer victim = server.getPlayerList().getPlayer(session.victimId);
         if (victim != null) {
+            victim.setShiftKeyDown(false);
+            victim.setSprinting(false);
             HunterManager.retrack(victim); // the hunter can see the victim again
         }
         return true;

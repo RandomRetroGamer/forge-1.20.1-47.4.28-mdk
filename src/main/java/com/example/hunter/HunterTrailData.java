@@ -82,6 +82,7 @@ public final class HunterTrailData extends SavedData {
     }
 
     private boolean blacken(ServerLevel level, BlockPos pos, UUID owner, long duration) {
+        if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return false;
         BlockPos immutablePos = pos.immutable();
         RestoreEntry existing = temporaryBlocks.get(immutablePos);
         if (existing != null && level.getBlockState(immutablePos).equals(TRAIL_STATE)) {
@@ -175,8 +176,7 @@ public final class HunterTrailData extends SavedData {
                     changed = true;
                 }
             }
-            if (entry.getValue().owners.isEmpty()) {
-                restoreBlock(level, entry.getKey(), entry.getValue());
+            if (entry.getValue().owners.isEmpty() && restoreBlock(level, entry.getKey(), entry.getValue())) {
                 iterator.remove();
                 changed = true;
             }
@@ -195,8 +195,7 @@ public final class HunterTrailData extends SavedData {
                 continue;
             }
             changed = true;
-            if (entry.getValue().owners.isEmpty()) {
-                restoreBlock(level, entry.getKey(), entry.getValue());
+            if (entry.getValue().owners.isEmpty() && restoreBlock(level, entry.getKey(), entry.getValue())) {
                 iterator.remove();
             }
         }
@@ -211,10 +210,13 @@ public final class HunterTrailData extends SavedData {
         }
     }
 
-    private static void restoreBlock(ServerLevel level, BlockPos pos, RestoreEntry entry) {
+    private static boolean restoreBlock(ServerLevel level, BlockPos pos, RestoreEntry entry) {
+        // Keep the saved entry until the chunk returns rather than loading it for cleanup.
+        if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return false;
         if (level.getBlockState(pos).equals(TRAIL_STATE)) {
-            level.setBlock(pos, entry.originalState, 3);
+            return level.setBlock(pos, entry.originalState, 3);
         }
+        return true;
     }
 
     private static boolean canTemporarilyReplace(ServerLevel level, BlockPos pos, BlockState state) {
