@@ -9,6 +9,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.NetworkEvent;
@@ -17,7 +18,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class HunterNetwork {
-    private static final String PROTOCOL_VERSION = "3";
+    private static final String PROTOCOL_VERSION = "4";
     private static final int OPEN_SCREEN_PACKET = 0;
     private static final int MENU_ACTION_PACKET = 1;
     private static final int CHUNK_INFECTION_PACKET = 5;
@@ -39,6 +40,7 @@ public final class HunterNetwork {
     static final int MODE_TOGGLE_STARE_AURA = 12;
     static final int MODE_RED_BLOCK_HUNT = 13;
     static final int MODE_ZOMBIES = 14;
+    static final int MODE_BLOOD_CURSE = 15;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         ResourceLocation.fromNamespaceAndPath("hunter", "main"),
         () -> PROTOCOL_VERSION,
@@ -47,6 +49,11 @@ public final class HunterNetwork {
     );
 
     public static void register() {
+        CHANNEL.messageBuilder(BloodCursePacket.class, 9, NetworkDirection.PLAY_TO_CLIENT)
+            .encoder(BloodCursePacket::encode)
+            .decoder(BloodCursePacket::decode)
+            .consumerMainThread(BloodCursePacket::handle)
+            .add();
         CHANNEL.messageBuilder(HunterEffectsPacket.class, 8, NetworkDirection.PLAY_TO_CLIENT)
             .encoder(HunterEffectsPacket::encode)
             .decoder(HunterEffectsPacket::decode)
@@ -95,6 +102,35 @@ public final class HunterNetwork {
             .decoder(HunterAppearancePacket::decode)
             .consumerMainThread(HunterAppearancePacket::handle)
             .add();
+    }
+
+    static void sendBloodCurse(ServerPlayer player, ServerPlayer quarry) {
+        BloodCursePacket packet = quarry == null ? new BloodCursePacket(null, Vec3.ZERO)
+            : new BloodCursePacket(quarry.getUUID(), quarry.getEyePosition());
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), packet);
+    }
+
+    private record BloodCursePacket(UUID quarry, Vec3 destination) {
+        private void encode(FriendlyByteBuf buffer) {
+            buffer.writeNullable(quarry, FriendlyByteBuf::writeUUID);
+            if (quarry != null) {
+                buffer.writeDouble(destination.x);
+                buffer.writeDouble(destination.y);
+                buffer.writeDouble(destination.z);
+            }
+        }
+
+        private static BloodCursePacket decode(FriendlyByteBuf buffer) {
+            UUID quarry = buffer.readNullable(FriendlyByteBuf::readUUID);
+            return new BloodCursePacket(quarry, quarry == null ? Vec3.ZERO
+                : new Vec3(buffer.readDouble(), buffer.readDouble(), buffer.readDouble()));
+        }
+
+        private void handle(Supplier<NetworkEvent.Context> context) {
+            context.get().setPacketHandled(true);
+            DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
+                () -> () -> HunterClient.setBloodCurse(quarry, destination));
+        }
     }
 
     public static void openMenu(ServerPlayer hunter) {
@@ -454,6 +490,8 @@ public final class HunterNetwork {
                         "Not enough anger points (need " + HunterManager.SET_TIME_COST + ")."
                     ));
                 }
+            } else if (mode == MODE_BLOOD_CURSE && target != null) {
+                BloodCurse.cast(hunter, hunter.server.getPlayerList().getPlayer(target));
             } else if (mode == MODE_POSSESS && target != null) {
                 ServerPlayer selected = hunter.server.getPlayerList().getPlayer(target);
                 if (selected == null) {

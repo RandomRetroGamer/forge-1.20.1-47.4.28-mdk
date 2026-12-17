@@ -63,6 +63,9 @@ public class HunterScreen extends Screen {
                 HunterNetwork.MODE_INVISIBLE, left + 16, top + 91, half, true);
             addAction(visibleToEveryone ? "Everyone (current)" : "Visible to everyone",
                 HunterNetwork.MODE_EVERYONE, left + 20 + half, top + 91, half, true);
+        } else if (tab == Tab.PLAYERS && targetAction == HunterNetwork.MODE_BLOOD_CURSE) {
+            addTargetButton("Back to player abilities", HunterNetwork.MODE_BLOOD_CURSE,
+                left + 16, top + 76, inner, true);
         } else if (tab == Tab.PLAYERS) {
             addAction("Blind nearest (5 pts, within 5 blocks)", HunterNetwork.MODE_BLIND_NEAREST,
                 left + 16, top + 91, inner, points >= HunterManager.BLIND_COST);
@@ -72,7 +75,9 @@ public class HunterScreen extends Screen {
                 left + 16, top + 143, (inner - 4) / 2, points >= HunterManager.LIGHTNING_COST);
             addTargetButton("Red Block Hunt", HunterNetwork.MODE_RED_BLOCK_HUNT,
                 left + 20 + (inner - 4) / 2, top + 143, (inner - 4) / 2, true);
-            addAction("Summon zombie horde", HunterNetwork.MODE_ZOMBIES, left + 16, top + 169, inner, true);
+            addAction("Zombie horde", HunterNetwork.MODE_ZOMBIES, left + 16, top + 169, (inner - 4) / 2, true);
+            addTargetButton("Blood Curse (" + BloodCurse.COST + " pts)", HunterNetwork.MODE_BLOOD_CURSE,
+                left + 20 + (inner - 4) / 2, top + 169, (inner - 4) / 2, points >= BloodCurse.COST);
         } else if (tab == Tab.WORLD) {
             int gap = 4, w = (inner - gap * 3) / 4;
             addAction("Dawn", HunterNetwork.MODE_SET_DAWN, left + 16, top + 102, w, points >= HunterManager.SET_TIME_COST);
@@ -119,6 +124,13 @@ public class HunterScreen extends Screen {
         if (tab == Tab.VISIBILITY) {
             graphics.drawString(font, currentSetting(), left + 16, top + 76, 0xFFB7C8D8);
             graphics.drawString(font, "Or choose one player who can see you:", left + 16, top + 122, 0xFFE0E8F0);
+        } else if (tab == Tab.PLAYERS && targetAction == HunterNetwork.MODE_BLOOD_CURSE) {
+            graphics.drawString(font, "Blood Curse: choose who to silence (" + BloodCurse.COST + " pts)",
+                left + 16, top + 104, 0xFFFF8888);
+            graphics.drawString(font, "Hunts the nearest visible player within " + BloodCurse.RANGE + " blocks.",
+                left + 16, top + 118, 0xFFE0E8F0);
+            graphics.drawString(font, "Ends on death or after " + BloodCurse.SECONDS + " seconds.",
+                left + 16, top + 132, 0xFFB7C8D8);
         } else if (tab == Tab.PLAYERS) {
             graphics.drawString(font, "Player abilities", left + 16, top + 76, 0xFFB7C8D8);
             String hint = targetAction == -1 ? "Select an ability above, then choose a player." :
@@ -160,7 +172,14 @@ public class HunterScreen extends Screen {
             .map(player -> "Current: visible only to " + player.name()).findFirst().orElse("Current: selected player is offline");
         return "Current: invisible to everyone";
     }
-    private void choose(int mode, UUID target) { HunterNetwork.sendMenuAction(mode, target); }
+    private void choose(int mode, UUID target) {
+        HunterNetwork.sendMenuAction(mode, target);
+        if (mode == HunterNetwork.MODE_BLOOD_CURSE) {
+            targetAction = -1;
+            firstVisiblePlayer = 0;
+            rebuildWidgets();
+        }
+    }
     private boolean showPlayers() { return tab == Tab.VISIBILITY || (tab == Tab.PLAYERS && targetAction != -1); }
     @Override
     public boolean mouseClicked(double x, double y, int button) {
@@ -186,7 +205,10 @@ public class HunterScreen extends Screen {
     private int panelHeight() { return Math.min(PANEL_HEIGHT, height - 24); }
     private int panelLeft() { return (width - panelWidth()) / 2; }
     private int panelTop() { return (height - panelHeight()) / 2; }
-    private int listTop() { return panelTop() + (tab == Tab.PLAYERS ? 216 : 139); }
+    private int listTop() {
+        if (tab == Tab.VISIBILITY) return panelTop() + 139;
+        return panelTop() + (targetAction == HunterNetwork.MODE_BLOOD_CURSE ? 150 : 216);
+    }
     private int listBottom() { return panelTop() + panelHeight() - 40; }
     @Override public boolean isPauseScreen() { return false; }
 }

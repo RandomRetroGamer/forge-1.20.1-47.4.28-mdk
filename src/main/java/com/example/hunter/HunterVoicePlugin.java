@@ -7,6 +7,10 @@ import de.maxhenkel.voicechat.api.VoicechatConnection;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
 import de.maxhenkel.voicechat.api.VoicechatServerApi;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
+import de.maxhenkel.voicechat.api.events.EntitySoundPacketEvent;
+import de.maxhenkel.voicechat.api.events.LocationalSoundPacketEvent;
+import de.maxhenkel.voicechat.api.events.SoundPacketEvent;
+import de.maxhenkel.voicechat.api.events.StaticSoundPacketEvent;
 import de.maxhenkel.voicechat.api.events.MicrophonePacketEvent;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
 
@@ -20,6 +24,14 @@ public class HunterVoicePlugin implements VoicechatPlugin {
     public void registerEvents(EventRegistration reg) {
         reg.registerEvent(VoicechatServerStartedEvent.class, e -> api = e.getVoicechat());
         reg.registerEvent(MicrophonePacketEvent.class, this::onMic);
+        reg.registerEvent(EntitySoundPacketEvent.class, this::onSound);
+        reg.registerEvent(LocationalSoundPacketEvent.class, this::onSound);
+        reg.registerEvent(StaticSoundPacketEvent.class, this::onSound);
+    }
+
+    private void onSound(SoundPacketEvent<?> event) {
+        VoicechatConnection receiver = event.getReceiverConnection();
+        if (receiver != null && BloodCurse.isCursed(receiver.getPlayer().getUuid())) event.cancel();
     }
 
     private void onMic(MicrophonePacketEvent e) {
@@ -31,7 +43,7 @@ public class HunterVoicePlugin implements VoicechatPlugin {
         // Victim is muted while someone else drives their body
         // This must happen before checking the API reference: cancellation does not
         // require the server API and should work during voice-chat initialization too.
-        if (HunterPossession.isPossessed(senderId)) {
+        if (BloodCurse.isCursed(senderId) || HunterPossession.isPossessed(senderId)) {
             e.cancel();
             return;
         }
@@ -47,7 +59,7 @@ public class HunterVoicePlugin implements VoicechatPlugin {
 
         e.cancel();
         UUID target = HunterManager.chosenFor(senderId);
-        if (target == null) return;
+        if (target == null || BloodCurse.isCursed(target)) return;
 
         VoicechatConnection tc = api.getConnectionOf(target);
         if (tc != null) {

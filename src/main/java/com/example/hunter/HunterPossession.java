@@ -40,6 +40,7 @@ public final class HunterPossession {
         if (isPossessing(hunter.getUUID())) return "You are already controlling a body.";
         if (victim == hunter || HunterManager.isHunter(victim.getUUID())) return "You can't take over that player.";
         if (isPossessed(victim.getUUID())) return "That player is already being controlled.";
+        if (BloodCurse.isCursed(victim.getUUID())) return "That player is under a Blood Curse.";
         if (!victim.isAlive() || victim.isSpectator()) return "That player can't be taken over right now.";
         if (!AngerData.get(hunter.server).trySpend(COST)) {
             return "Not enough anger points (need " + COST + ").";

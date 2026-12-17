@@ -17,6 +17,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.phys.Vec3;
@@ -230,6 +231,12 @@ public class HunterMod {
             }
         }
 
+        if (event.getServer().getTickCount() % 20 == 0) {
+            for (Entity source : fogSources) {
+                burnAnimalsInFog(source);
+            }
+        }
+
         for (ServerPlayer viewer : onlinePlayers) {
             float strongestAura = 0.0F;
             for (Entity hunter : fogSources) {
@@ -256,6 +263,15 @@ public class HunterMod {
             } else {
                 updateStareAura(viewer, stareSources);
             }
+        }
+    }
+
+    private static void burnAnimalsInFog(Entity source) {
+        for (Animal animal : source.level().getEntitiesOfClass(Animal.class,
+                source.getBoundingBox().inflate(FOG_RANGE),
+                target -> target.isAlive() && !target.fireImmune()
+                    && target.distanceToSqr(source) < FOG_RANGE * FOG_RANGE)) {
+            animal.setSecondsOnFire(2);
         }
     }
 
@@ -288,8 +304,9 @@ public class HunterMod {
         }
 
         source.sendSuccess(() -> Component.literal(
-            "Spawned a stationary Hunter Effect Test NPC. Stand near it for aura fog or look at it "
-                + "for the stare curse. Use /hunter test dummy remove to remove nearby test NPCs."), false);
+            "Spawned a stationary Hunter Effect Test NPC. Its cursed fog burns animals, including pets, "
+                + "within " + FOG_RANGE + " blocks. Look at it for the stare curse. "
+                + "Use /hunter test dummy remove to remove nearby test NPCs."), false);
         return 1;
     }
 

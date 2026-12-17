@@ -24,6 +24,8 @@ import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.minecraftforge.client.event.InputEvent;
+import net.minecraftforge.client.event.MovementInputUpdateEvent;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.client.event.ViewportEvent;
 import net.minecraftforge.client.event.RenderGuiEvent;
@@ -75,6 +77,18 @@ public final class HunterClient {
     private static float previousZoom;
     private static float stareZoom;
     private static UUID stareHunterId;
+    private static UUID bloodQuarry;
+    private static Vec3 bloodDestination = Vec3.ZERO;
+
+    static void setBloodCurse(UUID quarry, Vec3 destination) {
+        bloodDestination = destination;
+        bloodQuarry = quarry;
+        var player = Minecraft.getInstance().player;
+        if (player != null) {
+            if (quarry != null) player.stopUsingItem();
+            else player.setSprinting(false);
+        }
+    }
     private static int stareTicks;
     private static final List<String> STARE_WARNINGS = List.of(
         "DON'T LOOK UPON HIM", "TURN AWAY", "DO NOT LOOK", "HE SEES YOU", "LOOK AWAY");
@@ -125,6 +139,41 @@ public final class HunterClient {
 
     @Mod.EventBusSubscriber(modid = "hunter", value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
     public static final class ForgeBus {
+        @SubscribeEvent
+        public static void onCurseInput(MovementInputUpdateEvent event) {
+            if (bloodQuarry == null) return;
+            var player = Minecraft.getInstance().player;
+            if (player == null || player != event.getEntity() || !player.isAlive()) return;
+            Player quarry = player.level().getPlayerByUUID(bloodQuarry);
+            var input = event.getInput();
+            input.leftImpulse = input.forwardImpulse = 0;
+            input.up = input.down = input.left = input.right = input.shiftKeyDown = input.jumping = false;
+            if (quarry != null) {
+                if (!quarry.isAlive()) return;
+                bloodDestination = quarry.getEyePosition();
+            }
+
+            Vec3 delta = bloodDestination.subtract(player.getEyePosition());
+            double horizontal = delta.horizontalDistance();
+            float yaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
+            float pitch = (float) Math.toDegrees(Math.atan2(-delta.y, horizontal));
+            player.setYRot(player.getYRot() + Mth.wrapDegrees(yaw - player.getYRot()));
+            player.setXRot(pitch);
+            boolean chase = horizontal > 1.5 || (quarry != null && !player.hasLineOfSight(quarry));
+            input.up = chase;
+            input.forwardImpulse = chase ? 1.0F : 0.0F;
+            input.jumping = player.isInWater() || (chase && player.horizontalCollision && player.onGround());
+            player.setSprinting(chase && player.getFoodData().getFoodLevel() > 6);
+        }
+
+        @SubscribeEvent
+        public static void onCurseInteraction(InputEvent.InteractionKeyMappingTriggered event) {
+            if (bloodQuarry != null && (event.isAttack() || event.isUseItem())) {
+                event.setSwingHand(false);
+                event.setCanceled(true);
+            }
+        }
+
         @SubscribeEvent
         public static void onPlaySound(net.minecraftforge.client.event.sound.PlaySoundEvent event) {
             if (fogTargetIntensity > 0.0F && event.getSound() != null
@@ -180,7 +229,7 @@ public final class HunterClient {
                 stareTicks++;
                 previousFeedRows = feedRows;
                 feedRows += (2.5D + 5.5D * stareIntensity) / 20.0D;
-                applyStareAimAssist();
+                if (bloodQuarry == null) applyStareAimAssist();
             } else {
                 stareTicks = 0;
                 previousFeedRows = feedRows = 0.0D;
@@ -292,6 +341,8 @@ public final class HunterClient {
 
         @SubscribeEvent
         public static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+            bloodQuarry = null;
+            bloodDestination = Vec3.ZERO;
             showHunterEffects = hunterFogEnabled = hunterStareEnabled = false;
             INFECTED_CHUNKS.clear();
             HUNTER_PLAYERS.clear();
