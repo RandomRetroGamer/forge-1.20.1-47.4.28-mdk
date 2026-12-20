@@ -8,8 +8,10 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
@@ -20,7 +22,7 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = "hunter")
 public final class BloodCurse {
     static final int COST = 200;
-    static final int RANGE = 16;
+    private static final float MIN_HIT_DAMAGE = 5.0F;
     static final int SECONDS = 60;
 
     // Only the server thread changes sessions. Voice chat reads membership on its own thread.
@@ -37,18 +39,48 @@ public final class BloodCurse {
             && !HunterManager.isHunter(player.getUUID()) && !HunterPossession.isPossessed(player.getUUID());
     }
 
-    static void cast(ServerPlayer hunter, ServerPlayer player) {
-        if (!HunterManager.isHunter(hunter.getUUID())) return;
+    private static boolean canStart(ServerPlayer caster, ServerPlayer player) {
         if (!eligible(player) || isCursed(player.getUUID())) {
-            hunter.sendSystemMessage(Component.literal("Choose a living, uncursed player who isn't a Hunter or possessed."));
-            return;
+            caster.sendSystemMessage(Component.literal(
+                "Choose a living, uncursed Survival or Adventure player who isn't a Hunter or possessed."));
+            return false;
         }
-        if (!hunter.server.isPvpAllowed()) {
-            hunter.sendSystemMessage(Component.literal("Blood Curse requires PvP."));
-            return;
+        if (!caster.server.isPvpAllowed()) {
+            caster.sendSystemMessage(Component.literal("Blood Curse requires PvP."));
+            return false;
         }
+        return true;
+    }
+
+    static boolean startTest(ServerPlayer tester, ServerPlayer player) {
+        if (tester == player) {
+            tester.sendSystemMessage(Component.literal("Choose another player to hunt you."));
+            return false;
+        }
+        if (!canStart(tester, player)) return false;
+        if (!eligible(tester)) {
+            tester.sendSystemMessage(Component.literal(
+                "To be hunted, you must be alive in Survival or Adventure, not a Hunter or possessed."));
+            return false;
+        }
+        if (!tester.canHarmPlayer(player)) {
+            tester.sendSystemMessage(Component.literal("Your team rules prevent PvP with that player."));
+            return false;
+        }
+        if (tester.serverLevel() != player.serverLevel() || !player.hasLineOfSight(tester)) {
+            tester.sendSystemMessage(Component.literal("Stand in sight of that player in the same dimension."));
+            return false;
+        }
+        start(tester, player, tester);
+        tester.sendSystemMessage(Component.literal("Blood Curse test: " + player.getScoreboardName()
+            + " is hunting you for up to " + SECONDS + " seconds. No anger spent."));
+        return true;
+    }
+
+    static void cast(ServerPlayer hunter, ServerPlayer player) {
+        if (!HunterManager.isHunter(hunter.getUUID()) || !canStart(hunter, player)) return;
         ServerPlayer quarry = null;
-        double best = RANGE * RANGE;
+        double best = Double.POSITIVE_INFINITY;
         for (ServerPlayer other : player.serverLevel().players()) {
             if (other == player || !eligible(other) || !other.canHarmPlayer(player)) continue;
             double distance = player.distanceToSqr(other);
@@ -58,8 +90,7 @@ public final class BloodCurse {
             }
         }
         if (quarry == null) {
-            hunter.sendSystemMessage(Component.literal("No visible PvP target within " + RANGE
-                + " blocks of that player. No anger spent."));
+            hunter.sendSystemMessage(Component.literal("That player cannot see an eligible PvP target. No anger spent."));
             return;
         }
         if (!AngerData.get(hunter.server).trySpend(COST)) {
@@ -67,8 +98,14 @@ public final class BloodCurse {
             return;
         }
 
-        long deadline = hunter.server.overworld().getGameTime() + SECONDS * 20L;
-        ACTIVE.put(player.getUUID(), new Curse(hunter.getUUID(), quarry.getUUID(), deadline));
+        start(hunter, player, quarry);
+        hunter.sendSystemMessage(Component.literal("Blood Curse: " + player.getScoreboardName()
+            + " is hunting " + quarry.getScoreboardName() + " for " + COST + " anger points."));
+    }
+
+    private static void start(ServerPlayer caster, ServerPlayer player, ServerPlayer quarry) {
+        long deadline = caster.server.overworld().getGameTime() + SECONDS * 20L;
+        ACTIVE.put(player.getUUID(), new Curse(caster.getUUID(), quarry.getUUID(), deadline));
         player.stopRiding();
         player.stopUsingItem();
         if (player.isSleeping()) player.stopSleepInBed(true, true);
@@ -76,8 +113,6 @@ public final class BloodCurse {
         HunterNetwork.sendBloodCurse(player, quarry);
         player.sendSystemMessage(Component.literal("Blood Curse! Voice chat is silenced. Hunt "
             + quarry.getScoreboardName() + " until they die or " + SECONDS + " seconds pass."));
-        hunter.sendSystemMessage(Component.literal("Blood Curse: " + player.getScoreboardName()
-            + " is hunting " + quarry.getScoreboardName() + " for " + COST + " anger points."));
     }
 
     @SubscribeEvent
@@ -137,6 +172,17 @@ public final class BloodCurse {
     @SubscribeEvent
     public static void onStop(ServerStoppedEvent event) {
         ACTIVE.clear();
+    }
+
+    @SubscribeEvent
+    public static void onMeleeDamage(LivingDamageEvent event) {
+        // Apply the floor after armor, without reviving fully blocked or absorbed hits.
+        if (event.getAmount() <= 0 || !event.getSource().is(DamageTypes.PLAYER_ATTACK)
+                || !(event.getSource().getDirectEntity() instanceof ServerPlayer attacker)) return;
+        Curse curse = ACTIVE.get(attacker.getUUID());
+        if (curse != null && curse.quarry().equals(event.getEntity().getUUID())) {
+            event.setAmount(Math.max(MIN_HIT_DAMAGE, event.getAmount()));
+        }
     }
 
     @SubscribeEvent

@@ -45,11 +45,6 @@ public final class HunterAuraEvents {
             return;
         }
 
-        ServerLevel level = player.serverLevel();
-        if (player.tickCount % 4 == 0) {
-            spawnHunterParticles(player, level);
-        }
-
         if (!HunterManager.appearsToEveryone(playerId)
                 && HunterManager.chosenFor(playerId) == null) {
             if (LAST_TRAIL_POSITIONS.containsKey(playerId)) {
@@ -59,6 +54,7 @@ public final class HunterAuraEvents {
         }
 
         if (player.onGround()) {
+            ServerLevel level = player.serverLevel();
             BlockPos trailBlock = player.blockPosition().below();
             LastTrailPosition previous = LAST_TRAIL_POSITIONS.get(playerId);
             boolean enteredBlock = previous == null
@@ -80,26 +76,6 @@ public final class HunterAuraEvents {
                         trailData.blacken(level, trailPos, playerId);
                     }
                 }
-            }
-        }
-    }
-
-    private static void spawnHunterParticles(ServerPlayer hunter, ServerLevel level) {
-        double x = hunter.getX();
-        double y = hunter.getY() + 0.9;
-        double z = hunter.getZ();
-        UUID chosenId = HunterManager.chosenFor(hunter.getUUID());
-
-        if (HunterManager.appearsToEveryone(hunter.getUUID())) {
-            level.sendParticles(BLACK_DUST, x, y, z, 3, 0.35, 0.65, 0.35, 0.01);
-            return;
-        }
-
-        level.sendParticles(hunter, BLACK_DUST, false, x, y, z, 3, 0.35, 0.65, 0.35, 0.01);
-        if (chosenId != null) {
-            ServerPlayer chosen = hunter.server.getPlayerList().getPlayer(chosenId);
-            if (chosen != null && chosen.serverLevel() == level) {
-                level.sendParticles(chosen, BLACK_DUST, false, x, y, z, 3, 0.35, 0.65, 0.35, 0.01);
             }
         }
     }

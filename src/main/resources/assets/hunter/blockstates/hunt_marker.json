@@ -1,5 +1,5 @@
 {
   "variants": {
-    "": { "model": "minecraft:block/redstone_block" }
+    "": { "model": "hunter:block/hunt_marker" }
   }
 }

@@ -17,6 +17,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -56,7 +57,7 @@ public final class HunterClient {
     private static final float FOG_NEAR_DISTANCE = 12.0F;
     private static final float FOG_FAR_DISTANCE = 60.0F;
     private static final float FOG_FAR_DISTANCE_REDUCTION = 15.0F;
-    private static final int CHUNK_WIGGLE_TICKS = 20 * 60;
+    private static final int CHUNK_LINE_FADE_TICKS = 20;
     private static final KeyMapping OPEN_MENU =
         new KeyMapping("key.hunter.open_menu", GLFW.GLFW_KEY_Z, "key.categories.hunter");
     private static boolean menuKeyLatched;
@@ -96,8 +97,6 @@ public final class HunterClient {
     private static double feedRows;
     private static final Map<InfectedChunk, ChunkEffect> INFECTED_CHUNKS = new HashMap<>();
     private static final Set<UUID> HUNTER_PLAYERS = new HashSet<>();
-    private static final ResourceLocation HUNTER_TEXTURE =
-        ResourceLocation.fromNamespaceAndPath("hunter", "textures/entity/creaking.png");
     private static final SoundEvent STARE_SOUND = SoundEvent.createVariableRangeEvent(
         ResourceLocation.fromNamespaceAndPath("hunter", "dont_look_upon_him"));
     private static final long STARE_SOUND_COOLDOWN_NANOS = 30_000_000_000L;
@@ -105,6 +104,12 @@ public final class HunterClient {
     private static boolean stareSoundPlayed;
     private static final ResourceLocation CURSED_EYES =
         ResourceLocation.fromNamespaceAndPath("hunter", "textures/gui/cursed_eyes.png");
+    private static final List<ResourceLocation> STARE_FRAMES = List.of(
+        ResourceLocation.fromNamespaceAndPath("hunter", "textures/gui/stare_2.png"),
+        ResourceLocation.fromNamespaceAndPath("hunter", "textures/gui/stare_3.png"),
+        ResourceLocation.fromNamespaceAndPath("hunter", "textures/gui/stare_4.png"),
+        ResourceLocation.fromNamespaceAndPath("hunter", "textures/gui/stare_5.png"));
+    private static final int STARE_TICKS_PER_FRAME = 2;
     private static final int EYES_DURATION_TICKS = 10 * 20;
     private static final int EYES_FADE_OUT_TICKS = 30;
     private static final int EYES_COOLDOWN_TICKS = 60 * 20;
@@ -114,14 +119,14 @@ public final class HunterClient {
     private static UUID activeEyesTarget;
     private static float eyesOpacity;
     private static float previousEyesOpacity;
-    private static final CreakingModel<Player> HUNTER_PLAYER_MODEL =
-        new CreakingModel<>(CreakingModel.createBodyLayer().bakeRoot());
+    private static final MadGodModel<Player> HUNTER_PLAYER_MODEL =
+        new MadGodModel<>(MadGodModel.createBodyLayer().bakeRoot());
 
     @Mod.EventBusSubscriber(modid = "hunter", value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
     public static final class ModBus {
         @SubscribeEvent
         public static void registerEntityLayers(EntityRenderersEvent.RegisterLayerDefinitions event) {
-            event.registerLayerDefinition(CreakingModel.LAYER_LOCATION, CreakingModel::createBodyLayer);
+            event.registerLayerDefinition(MadGodModel.LAYER_LOCATION, MadGodModel::createBodyLayer);
             event.registerLayerDefinition(HunterZombieModel.LAYER_LOCATION, HunterZombieModel::createBodyLayer);
         }
 
@@ -270,12 +275,12 @@ public final class HunterClient {
             Entity closest = null;
             double closestDistance = HunterMod.STARE_RANGE * HunterMod.STARE_RANGE;
             if (player.isAlive() && minecraft.getCameraEntity() == player) {
-                for (var hunter : minecraft.level.getEntities(player,
+                for (var hunter : minecraft.level.getEntitiesOfClass(LivingEntity.class,
                         player.getBoundingBox().inflate(HunterMod.STARE_RANGE),
-                        entity -> entity instanceof HunterDummy || HUNTER_PLAYERS.contains(entity.getUUID()))) {
+                        entity -> entity != player && (entity instanceof HunterDummy || HUNTER_PLAYERS.contains(entity.getUUID())))) {
                     double distance = player.distanceToSqr(hunter);
                     if (distance <= closestDistance && hunter.isAlive() && !hunter.isInvisibleTo(player)
-                            && HunterMod.isLookingAt(player, hunter)) {
+                            && MadGodStare.isLookingAt(player, hunter)) {
                         closest = hunter;
                         closestDistance = distance;
                     }
@@ -393,17 +398,15 @@ public final class HunterClient {
             float limbSwing = player.walkAnimation.position(partialTick);
 
             poseStack.pushPose();
-            // The supplied Blockbench model faces the opposite direction from
-            // the vanilla player model, so use the inverse of vanilla's yaw.
-            poseStack.mulPose(Axis.YP.rotationDegrees(-bodyYaw));
+            poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - bodyYaw));
             poseStack.scale(-1.0F, -1.0F, 1.0F);
-            poseStack.scale(0.9375F, 0.9375F, 0.9375F);
-            poseStack.translate(0.0D, -1.501D, 0.0D);
+            poseStack.scale(MadGodStare.PLAYER_SCALE, MadGodStare.PLAYER_SCALE, MadGodStare.PLAYER_SCALE);
+            poseStack.translate(0.0D, -MadGodStare.RENDER_ORIGIN_Y, 0.0D);
 
             HUNTER_PLAYER_MODEL.setupAnim(player, limbSwing, limbSwingAmount,
-                player.tickCount + partialTick, netHeadYaw, -headPitch);
+                player.tickCount + partialTick, netHeadYaw, headPitch);
             VertexConsumer vertexConsumer = event.getMultiBufferSource()
-                .getBuffer(RenderType.entityCutoutNoCull(HUNTER_TEXTURE));
+                .getBuffer(RenderType.entityCutoutNoCull(MadGodModel.TEXTURE));
             HUNTER_PLAYER_MODEL.renderToBuffer(poseStack, vertexConsumer,
                 event.getPackedLight(), OverlayTexture.NO_OVERLAY,
                 1.0F, 1.0F, 1.0F, 1.0F);
@@ -457,8 +460,14 @@ public final class HunterClient {
             GuiGraphics graphics = event.getGuiGraphics();
             int width = minecraft.getWindow().getGuiScaledWidth();
             int height = minecraft.getWindow().getGuiScaledHeight();
-            int alpha = (int) (Math.min(0.92F, 0.08F + stareIntensity * 0.84F) * 255.0F);
-            graphics.fill(0, 0, width, height, (alpha << 24) | 0x00A00000);
+            float alpha = Math.min(0.92F, 0.08F + stareIntensity * 0.84F);
+            int frame = (stareTicks / STARE_TICKS_PER_FRAME) % STARE_FRAMES.size();
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
+            graphics.setColor(1, 1, 1, alpha);
+            graphics.blit(STARE_FRAMES.get(frame), 0, 0, width, height, 0, 0, 1920, 1080, 1920, 1080);
+            graphics.setColor(1, 1, 1, 1);
+            RenderSystem.disableBlend();
 
             // Each whole row introduces a new message; older messages keep their identity.
             double rows = Mth.lerp(event.getPartialTick(), previousFeedRows, feedRows);
@@ -501,8 +510,6 @@ public final class HunterClient {
             Camera camera = event.getCamera();
             Vec3 cameraPosition = camera.getPosition();
             MultiBufferSource.BufferSource buffer = minecraft.renderBuffers().bufferSource();
-            VertexConsumer blackLines = buffer.getBuffer(RenderType.lines());
-            VertexConsumer whiteLines = buffer.getBuffer(RenderType.lines());
             PoseStack poseStack = event.getPoseStack();
             poseStack.pushPose();
             poseStack.translate(-cameraPosition.x, -cameraPosition.y, -cameraPosition.z);
@@ -517,7 +524,7 @@ public final class HunterClient {
                 InfectedChunk infected = entry.getKey();
                 ChunkEffect effect = entry.getValue();
                 long elapsed = gameTime - effect.startTick();
-                if (!dimension.equals(infected.dimension()) || elapsed >= effect.chargeTicks() + CHUNK_WIGGLE_TICKS) {
+                if (!dimension.equals(infected.dimension()) || elapsed >= effect.chargeTicks() + CHUNK_LINE_FADE_TICKS) {
                     effects.remove();
                     continue;
                 }
@@ -527,38 +534,24 @@ public final class HunterClient {
                 if (Math.abs(centerX - cameraPosition.x) > 144.0D
                         || Math.abs(centerZ - cameraPosition.z) > 144.0D
                         || !event.getFrustum().isVisible(new net.minecraft.world.phys.AABB(
-                            centerX - 12, minBuildHeight - 1, centerZ - 12,
-                            centerX + 12, maxBuildHeight + 1, centerZ + 12))) {
+                            centerX - 16, minBuildHeight - 4, centerZ - 16,
+                            centerX + 16, maxBuildHeight + 4, centerZ + 16))) {
                     continue;
                 }
 
                 if (effect.chargeTicks() > 0) {
                     float progress = Math.max(0.0F,
                         Math.min(1.0F, (elapsed + event.getPartialTick()) / effect.chargeTicks()));
-                    drawRisingLines(poseStack, blackLines, effect.pattern().segments(),
+                    drawRisingLines(poseStack, buffer.getBuffer(RenderType.lines()), effect.pattern().segments(),
                         infected.chunkX(), infected.chunkZ(), minBuildHeight, maxBuildHeight, progress);
                     continue;
                 }
 
-                float animationTime = elapsed + event.getPartialTick();
-                int segmentIndex = 0;
-                for (Segment segment : effect.pattern().segments()) {
-                    // The highest joints buckle first; lower branches follow the wave.
-                    float delay = (1.0F - segment.start().y()) * 12.0F;
-                    float bend = Mth.clamp((elapsed + event.getPartialTick() - delay) / 24.0F, 0.0F, 1.0F);
-                    bend = bend * bend * (3.0F - 2.0F * bend);
-                    drawSegment(poseStack, blackLines, segment, infected.chunkX(), infected.chunkZ(),
-                        minBuildHeight, maxBuildHeight, 0, 0, 0, 0.0F,
-                        animationTime, segmentIndex, true, bend);
-                    // Offset the highlight slightly so the white wire remains
-                    // visible beside the black wire instead of z-fighting.
-                    if (bend > 0.0F) {
-                        int highlight = Math.round(255 * bend);
-                        drawSegment(poseStack, whiteLines, segment, infected.chunkX(), infected.chunkZ(),
-                            minBuildHeight, maxBuildHeight, highlight, highlight, highlight, 0.045F * bend,
-                            animationTime, segmentIndex, false, bend);
-                    }
-                    segmentIndex++;
+                float age = elapsed + event.getPartialTick();
+                float remaining = Mth.clamp(1.0F - age / CHUNK_LINE_FADE_TICKS, 0.0F, 1.0F);
+                if (remaining > 0.0F) {
+                    drawRisingLines(poseStack, buffer.getBuffer(RenderType.lines()), effect.pattern().segments(),
+                        infected.chunkX(), infected.chunkZ(), minBuildHeight, maxBuildHeight, remaining);
                 }
             }
             poseStack.popPose();
@@ -582,17 +575,18 @@ public final class HunterClient {
                 return;
             }
 
-            Entity hunter = minecraft.level.getEntitiesOfClass(
-                Entity.class, minecraft.player.getBoundingBox().inflate(32.0D),
+            LivingEntity hunter = minecraft.level.getEntitiesOfClass(
+                LivingEntity.class, minecraft.player.getBoundingBox().inflate(32.0D),
                 entity -> stareHunterId.equals(entity.getUUID()))
                 .stream().findFirst().orElse(null);
             if (hunter == null || minecraft.getCameraEntity() != minecraft.player
-                    || !minecraft.player.isAlive() || !minecraft.player.hasLineOfSight(hunter)) {
+                    || !minecraft.player.isAlive()) {
                 return;
             }
 
-            Vec3 toHunter = hunter.getEyePosition(1.0F)
-                .subtract(minecraft.player.getEyePosition(1.0F));
+            Vec3 aimPoint = MadGodStare.eyes(hunter);
+            if (!MadGodStare.canSee(minecraft.player, aimPoint)) return;
+            Vec3 toHunter = aimPoint.subtract(minecraft.player.getEyePosition());
             double horizontalDistance = Math.sqrt(toHunter.x * toHunter.x + toHunter.z * toHunter.z);
             if (toHunter.lengthSqr() == 0.0D) {
                 return;
@@ -602,7 +596,8 @@ public final class HunterClient {
             float targetPitch = (float) Math.toDegrees(Math.atan2(-toHunter.y, horizontalDistance));
             float yawDifference = Mth.wrapDegrees(targetYaw - minecraft.player.getYRot());
             float pitchDifference = targetPitch - minecraft.player.getXRot();
-            if (Math.abs(yawDifference) > 35.0F || Math.abs(pitchDifference) > 25.0F) {
+            if ((Math.abs(yawDifference) > 35.0F || Math.abs(pitchDifference) > 25.0F)
+                    && !MadGodStare.isLookingAt(minecraft.player, hunter)) {
                 return;
             }
 
@@ -698,60 +693,29 @@ public final class HunterClient {
         }
     }
 
-    private static void drawSegment(PoseStack poseStack, VertexConsumer lines, Segment segment,
-            int chunkX, int chunkZ, int minBuildHeight, int maxBuildHeight,
-            int red, int green, int blue, float offset, float animationTime,
-            int segmentIndex, boolean animate, float bend) {
-        Point start = segment.start();
-        Point end = segment.end();
-        float startX = chunkX * 16.0F + start.x() + offset;
-        float startY = minBuildHeight + (maxBuildHeight - minBuildHeight) * start.y() + offset;
-        float startZ = chunkZ * 16.0F + start.z() + offset;
-        float endX = chunkX * 16.0F + end.x() + offset;
-        float endY = minBuildHeight + (maxBuildHeight - minBuildHeight) * end.y() + offset;
-        float endZ = chunkZ * 16.0F + end.z() + offset;
-        if (animate) {
-            float phase = segmentIndex * 1.37F + chunkX * 0.31F + chunkZ * 0.53F;
-            startX += twitch(animationTime, phase, 8.0F, 0.055F);
-            startY += twitch(animationTime, phase + 1.8F, 11.0F, 0.025F);
-            startZ += twitch(animationTime, phase + 3.4F, 9.0F, 0.055F);
-            endX += twitch(animationTime, phase + 0.9F, 9.0F, 0.055F);
-            endY += twitch(animationTime, phase + 2.7F, 12.0F, 0.025F);
-            endZ += twitch(animationTime, phase + 4.1F, 10.0F, 0.055F);
-        }
-
-        if (bend < 1.0F) {
-            float beamX = chunkX * 16.0F + start.x();
-            float beamZ = chunkZ * 16.0F + start.z();
-            startX = Mth.lerp(bend, beamX, startX);
-            startZ = Mth.lerp(bend, beamZ, startZ);
-            endX = Mth.lerp(bend, beamX, endX);
-            endZ = Mth.lerp(bend, beamZ, endZ);
-            // Match beam ends to joint order so descending branches don't flip.
-            boolean ascending = start.y() <= end.y();
-            startY = Mth.lerp(bend, ascending ? minBuildHeight : maxBuildHeight, startY);
-            endY = Mth.lerp(bend, ascending ? maxBuildHeight : minBuildHeight, endY);
-        }
-        drawLine(poseStack, lines, startX, startY, startZ, endX, endY, endZ, red, green, blue);
-    }
-
     private static void drawLine(PoseStack poseStack, VertexConsumer lines,
             float startX, float startY, float startZ, float endX, float endY, float endZ,
             int red, int green, int blue) {
         PoseStack.Pose pose = poseStack.last();
         Matrix4f matrix = pose.pose();
         Matrix3f normal = pose.normal();
+        // The lines shader uses this direction to expand the segment in screen space.
+        float dx = endX - startX;
+        float dy = endY - startY;
+        float dz = endZ - startZ;
+        float length = Mth.sqrt(dx * dx + dy * dy + dz * dz);
+        if (length < 1.0E-6F) return;
         lines.vertex(matrix, startX, startY, startZ)
             .color(red, green, blue, 255)
-            .normal(normal, 0.0F, 1.0F, 0.0F)
+            .normal(normal, dx / length, dy / length, dz / length)
             .endVertex();
         lines.vertex(matrix, endX, endY, endZ)
             .color(red, green, blue, 255)
-            .normal(normal, 0.0F, 1.0F, 0.0F)
+            .normal(normal, dx / length, dy / length, dz / length)
             .endVertex();
     }
 
-    private static float twitch(float time, float phase, float fastSpeed, float amount) {
+    static float twitch(float time, float phase, float fastSpeed, float amount) {
         return Mth.sin(time * fastSpeed + phase) * amount
             + Mth.sin(time * (fastSpeed * 2.7F) + phase * 1.9F) * amount * 0.35F;
     }
@@ -768,17 +732,7 @@ public final class HunterClient {
     private record Segment(Point start, Point end) {
     }
 
-    private static final class InfectionPattern {
-        private final List<Segment> segments;
-
-        private InfectionPattern(List<Segment> segments) {
-            this.segments = segments;
-        }
-
-        private List<Segment> segments() {
-            return segments;
-        }
-
+    private record InfectionPattern(List<Segment> segments) {
         private static InfectionPattern create(InfectedChunk chunk) {
             long seed = 0x9E3779B97F4A7C15L;
             seed ^= chunk.dimension().hashCode() * 0x632BE59BD9B4E019L;

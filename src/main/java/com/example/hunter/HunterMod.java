@@ -17,8 +17,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.Animal;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.server.ServerStoppedEvent;
@@ -109,6 +109,10 @@ public class HunterMod {
                     return 1;
                 }))
                 .then(Commands.literal("test")
+                    .then(Commands.literal("curseblood").requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("target", EntityArgument.player()).executes(c ->
+                            BloodCurse.startTest(c.getSource().getPlayerOrException(),
+                                EntityArgument.getPlayer(c, "target")) ? 1 : 0)))
                     .then(Commands.literal("infection").executes(c -> {
                         ServerPlayer player = c.getSource().getPlayerOrException();
                         if (!HunterManager.isHunter(player.getUUID())) {
@@ -219,7 +223,7 @@ public class HunterMod {
         }
         List<ServerPlayer> onlinePlayers = event.getServer().getPlayerList().getPlayers();
         List<Entity> fogSources = new ArrayList<>();
-        List<Entity> stareSources = new ArrayList<>();
+        List<LivingEntity> stareSources = new ArrayList<>();
         for (ServerPlayer player : onlinePlayers) {
             if (HunterManager.isHunter(player.getUUID()) && player.isAlive()) {
                 collectSources(player, fogSources, stareSources);
@@ -275,7 +279,7 @@ public class HunterMod {
         }
     }
 
-    private static void collectSources(Entity source, List<Entity> fog, List<Entity> stare) {
+    private static void collectSources(LivingEntity source, List<Entity> fog, List<LivingEntity> stare) {
         if (HunterManager.isAuraEnabled(source)) fog.add(source);
         if (HunterManager.isStareAuraEnabled(source)) stare.add(source);
     }
@@ -368,16 +372,16 @@ public class HunterMod {
             4, 0.12D, 0.25D, 0.12D, 0.02D);
     }
 
-    private void updateStareAura(ServerPlayer viewer, List<Entity> stareHunters) {
+    private void updateStareAura(ServerPlayer viewer, List<LivingEntity> stareHunters) {
         Entity staredHunter = null;
         double closestDistanceSq = Double.MAX_VALUE;
-        for (Entity hunter : stareHunters) {
+        for (LivingEntity hunter : stareHunters) {
             if (hunter == viewer || hunter.level() != viewer.serverLevel()) {
                 continue;
             }
             double distanceSq = viewer.distanceToSqr(hunter);
             if (distanceSq > STARE_RANGE * STARE_RANGE || distanceSq >= closestDistanceSq
-                    || HunterManager.shouldHide(hunter, viewer) || !isLookingAt(viewer, hunter)) {
+                    || HunterManager.shouldHide(hunter, viewer) || !MadGodStare.isLookingAt(viewer, hunter)) {
                 continue;
             }
             staredHunter = hunter;
@@ -414,16 +418,6 @@ public class HunterMod {
         if (canTakeStareDamage && progress.ticks >= 120 && viewer.isAlive()) {
             viewer.hurt(viewer.damageSources().magic(), STARE_FINISHING_DAMAGE);
         }
-    }
-
-    static boolean isLookingAt(Player viewer, Entity hunter) {
-        Vec3 toHunter = hunter.getEyePosition().subtract(viewer.getEyePosition());
-        double distance = toHunter.length();
-        if (distance == 0.0D) {
-            return true;
-        }
-        return viewer.getViewVector(1.0F).dot(toHunter.scale(1.0D / distance)) >= 0.985D
-            && viewer.hasLineOfSight(hunter);
     }
 
     private static final class StareProgress {

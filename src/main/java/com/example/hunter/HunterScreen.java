@@ -125,9 +125,9 @@ public class HunterScreen extends Screen {
             graphics.drawString(font, currentSetting(), left + 16, top + 76, 0xFFB7C8D8);
             graphics.drawString(font, "Or choose one player who can see you:", left + 16, top + 122, 0xFFE0E8F0);
         } else if (tab == Tab.PLAYERS && targetAction == HunterNetwork.MODE_BLOOD_CURSE) {
-            graphics.drawString(font, "Blood Curse: choose who to silence (" + BloodCurse.COST + " pts)",
+            graphics.drawString(font, "Blood Curse: choose the attacker (" + BloodCurse.COST + " pts)",
                 left + 16, top + 104, 0xFFFF8888);
-            graphics.drawString(font, "Hunts the nearest visible player within " + BloodCurse.RANGE + " blocks.",
+            graphics.drawString(font, "Hunts the nearest visible PvP target.",
                 left + 16, top + 118, 0xFFE0E8F0);
             graphics.drawString(font, "Ends on death or after " + BloodCurse.SECONDS + " seconds.",
                 left + 16, top + 132, 0xFFB7C8D8);
