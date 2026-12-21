@@ -42,7 +42,10 @@ import net.minecraftforge.eventbus.api.IEventBus;
 public class HunterMod {
     @SubscribeEvent
     public void onThrownEntityFall(net.minecraftforge.event.entity.living.LivingFallEvent event) {
-        if (MadGodGrab.isThrown(event.getEntity())) event.setCanceled(true);
+        if (MadGodGrab.isThrown(event.getEntity())
+                || (event.getEntity() instanceof ServerPlayer player && MadGodLimbs.isDown(player))) {
+            event.setCanceled(true);
+        }
     }
     private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, "hunter");
     static final RegistryObject<Block> HUNT_MARKER = BLOCKS.register("hunt_marker", HuntMarkerBlock::new);
@@ -381,7 +384,7 @@ public class HunterMod {
         Entity staredHunter = null;
         double closestDistanceSq = Double.MAX_VALUE;
         for (LivingEntity hunter : stareHunters) {
-            if (hunter == viewer || hunter.level() != viewer.serverLevel()) {
+            if (hunter == viewer || hunter.level() != viewer.serverLevel() || MadGodGrab.isHolding(hunter, viewer)) {
                 continue;
             }
             double distanceSq = viewer.distanceToSqr(hunter);
@@ -462,6 +465,7 @@ public class HunterMod {
     @SubscribeEvent
     public void onServerStopped(ServerStoppedEvent event) {
         HunterManager.resetSession();
+        MadGodGrab.resetSession();
         HunterPossession.resetSession();
         HunterDummy.LOADED.clear();
         infectionTestTicksRemaining = 0;
@@ -478,6 +482,7 @@ public class HunterMod {
     public void onLogout(PlayerEvent.PlayerLoggedOutEvent e) {
         if (!(e.getEntity() instanceof ServerPlayer player)) return;
         UUID leaving = e.getEntity().getUUID();
+        MadGodGrab.disconnect(player);
         HunterManager.disconnect(leaving);
         stareProgress.remove(leaving);
         stareTests.remove(leaving);

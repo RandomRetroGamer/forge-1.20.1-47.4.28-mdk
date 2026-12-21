@@ -18,7 +18,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class HunterNetwork {
-    private static final String PROTOCOL_VERSION = "5";
+    private static final String PROTOCOL_VERSION = "6";
     private static final int OPEN_SCREEN_PACKET = 0;
     private static final int MENU_ACTION_PACKET = 1;
     private static final int CHUNK_INFECTION_PACKET = 5;
@@ -49,6 +49,14 @@ public final class HunterNetwork {
     );
 
     public static void register() {
+        CHANNEL.messageBuilder(LimbPacket.class, 11, NetworkDirection.PLAY_TO_CLIENT)
+            .encoder((packet, buffer) -> {
+                buffer.writeUUID(packet.player);
+                buffer.writeByte(packet.lost);
+            })
+            .decoder(buffer -> new LimbPacket(buffer.readUUID(), buffer.readUnsignedByte()))
+            .consumerMainThread(LimbPacket::handle)
+            .add();
         CHANNEL.messageBuilder(GrabThrowPacket.class, 10, NetworkDirection.PLAY_TO_SERVER)
             .encoder((packet, buffer) -> {})
             .decoder(buffer -> new GrabThrowPacket())
@@ -107,6 +115,24 @@ public final class HunterNetwork {
             .decoder(HunterAppearancePacket::decode)
             .consumerMainThread(HunterAppearancePacket::handle)
             .add();
+    }
+
+    static void syncLimbs(ServerPlayer player) {
+        CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+            new LimbPacket(player.getUUID(), MadGodLimbs.lost(player)));
+    }
+
+    static void sendLimbs(ServerPlayer viewer, ServerPlayer player) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
+            new LimbPacket(player.getUUID(), MadGodLimbs.lost(player)));
+    }
+
+    private record LimbPacket(UUID player, int lost) {
+        private void handle(Supplier<NetworkEvent.Context> context) {
+            context.get().setPacketHandled(true);
+            DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
+                () -> () -> HunterClient.setLostLimbs(player, lost));
+        }
     }
 
     static void sendGrabThrow() {

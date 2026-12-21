@@ -41,7 +41,7 @@ public final class HunterPossession {
         if (victim == hunter || HunterManager.isHunter(victim.getUUID())) return "You can't take over that player.";
         if (isPossessed(victim.getUUID())) return "That player is already being controlled.";
         if (BloodCurse.isCursed(victim.getUUID())) return "That player is under a Blood Curse.";
-        if (!victim.isAlive() || victim.isSpectator()) return "That player can't be taken over right now.";
+        if (!victim.isAlive() || victim.isSpectator() || MadGodLimbs.isDown(victim)) return "That player can't be taken over right now.";
         if (!AngerData.get(hunter.server).trySpend(COST)) {
             return "Not enough anger points (need " + COST + ").";
         }
@@ -93,7 +93,7 @@ public final class HunterPossession {
             Session session = BY_HUNTER.get(hunterId);
             ServerPlayer hunter = server.getPlayerList().getPlayer(hunterId);
             ServerPlayer victim = server.getPlayerList().getPlayer(session.victimId);
-            if (hunter == null || victim == null || !hunter.isAlive() || !victim.isAlive()
+            if (hunter == null || victim == null || !hunter.isAlive() || !victim.isAlive() || MadGodLimbs.isDown(victim)
                     || hunter.serverLevel() != victim.serverLevel() || ++session.ticks > MAX_TICKS) {
                 end(hunterId, server);
                 continue;
