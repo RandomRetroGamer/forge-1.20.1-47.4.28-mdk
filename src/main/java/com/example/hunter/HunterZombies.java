@@ -7,10 +7,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
 
-@Mod.EventBusSubscriber(modid = "hunter", bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class HunterZombies {
     private static final String EXPIRES = "hunterZombieExpires";
     private static final double RANGE = 50.0;
@@ -38,10 +35,8 @@ public final class HunterZombies {
         hunter.sendSystemMessage(Component.literal("Summoned " + spawned + " hunter zombies for 3 minutes."));
     }
 
-    @SubscribeEvent
-    public static void onLivingTick(net.minecraftforge.event.entity.living.LivingEvent.LivingTickEvent event) {
-        if (!(event.getEntity() instanceof HunterZombie zombie) || !(zombie.level() instanceof ServerLevel level)
-                || !zombie.getPersistentData().contains(EXPIRES)) return;
+    static void tick(HunterZombie zombie, ServerLevel level) {
+        if (!zombie.getPersistentData().contains(EXPIRES)) return;
         if (level.getGameTime() >= zombie.getPersistentData().getLong(EXPIRES)) {
             zombie.discard();
             return;
