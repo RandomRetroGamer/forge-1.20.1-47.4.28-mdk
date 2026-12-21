@@ -33,6 +33,7 @@ import net.minecraftforge.client.event.RenderGuiEvent;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.client.event.EntityRenderersEvent;
+import net.minecraftforge.client.event.RenderArmEvent;
 import net.minecraftforge.client.event.RenderPlayerEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -377,6 +378,17 @@ public final class HunterClient {
                 hunterFogEnabled ? 0x55FF55 : 0xAAAAAA);
             event.getGuiGraphics().drawString(minecraft.font, stare, right - minecraft.font.width(stare), 20,
                 hunterStareEnabled ? 0x55FF55 : 0xAAAAAA);
+        }
+
+        @SubscribeEvent
+        public static void onRenderHunterArm(RenderArmEvent event) {
+            if (!HUNTER_PLAYERS.contains(event.getPlayer().getUUID())) return;
+
+            VertexConsumer buffer = event.getMultiBufferSource()
+                .getBuffer(RenderType.entityCutoutNoCull(MadGodModel.TEXTURE));
+            HUNTER_PLAYER_MODEL.renderFirstPersonArm(event.getArm(), event.getPoseStack(),
+                buffer, event.getPackedLight());
+            event.setCanceled(true);
         }
 
         @SubscribeEvent
