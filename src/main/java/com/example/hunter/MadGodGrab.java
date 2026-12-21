@@ -8,6 +8,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.ClipContext;
 
@@ -15,6 +16,10 @@ final class MadGodGrab {
     private static final Map<UUID, Entity> HELD = new HashMap<>();
     private static final Map<Entity, Integer> THROWN = new HashMap<>();
     private static final double FORCE = 3.0;
+
+    static boolean isThrown(Entity entity) {
+        return THROWN.containsKey(entity);
+    }
 
     static void activate(ServerPlayer player) {
         if (!player.isAlive() || !HunterManager.isHunter(player.getUUID())) return;
@@ -32,7 +37,8 @@ final class MadGodGrab {
         double best = start.distanceToSqr(blockHit);
         Entity target = null;
         for (Entity candidate : player.level().getEntities(player, player.getBoundingBox().expandTowards(
-                player.getLookAngle().scale(8)).inflate(1), e -> e.isAlive() && e.isPickable())) {
+                player.getLookAngle().scale(8)).inflate(1),
+                e -> e.isAlive() && (e instanceof Mob || e.isPickable()))) {
             var hit = candidate.getBoundingBox().inflate(0.3).clip(start, end);
             if (hit.isPresent() && start.distanceToSqr(hit.get()) < best && !HELD.containsValue(candidate)) {
                 best = start.distanceToSqr(hit.get());
@@ -69,10 +75,12 @@ final class MadGodGrab {
             Entity target = entry.getKey();
             if (!target.isAlive() || entry.getValue() <= 0) {
                 thrownIt.remove();
-            } else if (target.horizontalCollision || target.verticalCollision && target.onGround()) {
+            } else if (target.horizontalCollision) {
                 if (target instanceof LivingEntity living) {
                     living.hurt(target.damageSources().generic(), (float) (FORCE * 12));
                 }
+                thrownIt.remove();
+            } else if (target.onGround()) {
                 thrownIt.remove();
             } else {
                 entry.setValue(entry.getValue() - 1);

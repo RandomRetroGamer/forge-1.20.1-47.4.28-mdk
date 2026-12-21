@@ -40,6 +40,10 @@ import net.minecraftforge.eventbus.api.IEventBus;
 
 @Mod("hunter")
 public class HunterMod {
+    @SubscribeEvent
+    public void onThrownEntityFall(net.minecraftforge.event.entity.living.LivingFallEvent event) {
+        if (MadGodGrab.isThrown(event.getEntity())) event.setCanceled(true);
+    }
     private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, "hunter");
     static final RegistryObject<Block> HUNT_MARKER = BLOCKS.register("hunt_marker", HuntMarkerBlock::new);
     static final RegistryObject<Block> CORRUPTED_BLOCK = BLOCKS.register("corrupted_block", CorruptedBlock::new);
