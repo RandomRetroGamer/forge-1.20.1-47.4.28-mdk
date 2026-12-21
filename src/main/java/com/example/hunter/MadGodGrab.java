@@ -21,10 +21,27 @@ final class MadGodGrab {
         return THROWN.containsKey(entity);
     }
 
+    static boolean isHolding(Entity hunter, Entity target) {
+        return HELD.get(hunter.getUUID()) == target;
+    }
+
+    static void disconnect(ServerPlayer player) {
+        HELD.remove(player.getUUID());
+        HELD.values().remove(player);
+        THROWN.remove(player);
+    }
+
+    static void resetSession() {
+        HELD.clear();
+        THROWN.clear();
+    }
+
     static void activate(ServerPlayer player) {
         if (!player.isAlive() || !HunterManager.isHunter(player.getUUID())) return;
         Entity held = HELD.remove(player.getUUID());
         if (held != null && held.isAlive() && held.level() == player.level()) {
+            // A limbless victim is put down, not launched into a wall.
+            if (held instanceof ServerPlayer victim && MadGodLimbs.isDown(victim)) return;
             held.setDeltaMovement(player.getLookAngle().scale(FORCE));
             held.hurtMarked = true;
             THROWN.put(held, 100);
@@ -63,8 +80,20 @@ final class MadGodGrab {
                 heldIt.remove();
                 continue;
             }
-            Vec3 position = player.getEyePosition().add(player.getLookAngle().scale(2.5));
-            target.teleportTo(position.x, position.y - target.getBbHeight() / 2, position.z);
+            Vec3 eye = player.getEyePosition();
+            Vec3 look = player.getLookAngle();
+            Vec3 position = eye.add(look.scale(2.5)).subtract(0, target.getBbHeight() / 2, 0);
+            if (target instanceof ServerPlayer) {
+                // Looking down at a prone player must not drag their hitbox through the floor.
+                double reach = 2.5;
+                while (!target.level().noCollision(target, target.getBoundingBox().move(position.subtract(target.position())))
+                        && reach > 0.5) {
+                    reach -= 0.125;
+                    position = eye.add(look.scale(reach)).subtract(0, target.getBbHeight() / 2, 0);
+                }
+                if (reach <= 0.5) continue;
+            }
+            target.teleportTo(position.x, position.y, position.z);
             target.setDeltaMovement(Vec3.ZERO);
             target.fallDistance = 0;
             target.hurtMarked = true;

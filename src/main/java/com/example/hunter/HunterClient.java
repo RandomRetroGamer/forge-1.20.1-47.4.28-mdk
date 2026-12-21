@@ -1,6 +1,7 @@
 package com.example.hunter;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Camera;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
@@ -18,6 +19,7 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.Vec3;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -34,6 +36,7 @@ import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.event.RenderArmEvent;
+import net.minecraftforge.client.event.RenderHandEvent;
 import net.minecraftforge.client.event.RenderPlayerEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -54,6 +57,20 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.world.entity.player.Player;
 
 public final class HunterClient {
+    static void setLostLimbs(UUID id, int count) {
+        var level = Minecraft.getInstance().level;
+        Player player = level == null ? null : level.getPlayerByUUID(id);
+        if (player != null) MadGodLimbs.setLost(player, count);
+    }
+
+    public static void hideMissingParts(HumanoidModel<?> model, int lost) {
+        if (lost >= 1) model.leftArm.visible = false;
+        if (lost >= 2) model.rightArm.visible = false;
+        if (lost >= 3) model.leftLeg.visible = false;
+        if (lost >= 4) model.rightLeg.visible = false;
+        if (lost >= 5) model.head.visible = model.hat.visible = false;
+    }
+
     private static final float FOG_COLOR_BLEND = 0.90F;
     private static final float FOG_NEAR_DISTANCE = 12.0F;
     private static final float FOG_FAR_DISTANCE = 60.0F;
@@ -150,13 +167,14 @@ public final class HunterClient {
     public static final class ForgeBus {
         @SubscribeEvent
         public static void onCurseInput(MovementInputUpdateEvent event) {
-            if (bloodQuarry == null) return;
             var player = Minecraft.getInstance().player;
             if (player == null || player != event.getEntity() || !player.isAlive()) return;
-            Player quarry = player.level().getPlayerByUUID(bloodQuarry);
+            if (bloodQuarry == null && !MadGodLimbs.isDown(player)) return;
             var input = event.getInput();
             input.leftImpulse = input.forwardImpulse = 0;
             input.up = input.down = input.left = input.right = input.shiftKeyDown = input.jumping = false;
+            if (MadGodLimbs.isDown(player)) return;
+            Player quarry = player.level().getPlayerByUUID(bloodQuarry);
             if (quarry != null) {
                 if (!quarry.isAlive()) return;
                 bloodDestination = quarry.getEyePosition();
@@ -177,7 +195,9 @@ public final class HunterClient {
 
         @SubscribeEvent
         public static void onCurseInteraction(InputEvent.InteractionKeyMappingTriggered event) {
-            if (bloodQuarry != null && (event.isAttack() || event.isUseItem())) {
+            var player = Minecraft.getInstance().player;
+            if ((bloodQuarry != null || (player != null && MadGodLimbs.isDown(player)))
+                    && (event.isAttack() || event.isUseItem())) {
                 event.setSwingHand(false);
                 event.setCanceled(true);
             }
@@ -389,7 +409,20 @@ public final class HunterClient {
         }
 
         @SubscribeEvent
+        public static void onRenderHand(RenderHandEvent event) {
+            var player = Minecraft.getInstance().player;
+            if (player == null) return;
+            var arm = player.getMainArm();
+            if (event.getHand() == InteractionHand.OFF_HAND) arm = arm.getOpposite();
+            if (MadGodLimbs.missingArm(player, arm)) event.setCanceled(true);
+        }
+
+        @SubscribeEvent
         public static void onRenderHunterArm(RenderArmEvent event) {
+            if (MadGodLimbs.missingArm(event.getPlayer(), event.getArm())) {
+                event.setCanceled(true);
+                return;
+            }
             if (!HUNTER_PLAYERS.contains(event.getPlayer().getUUID())) return;
 
             VertexConsumer buffer = event.getMultiBufferSource()
@@ -403,6 +436,14 @@ public final class HunterClient {
         public static void onRenderHunterPlayer(RenderPlayerEvent.Pre event) {
             Player player = event.getEntity();
             if (!HUNTER_PLAYERS.contains(player.getUUID())) {
+                // PlayerRenderer resets visibility from the skin settings before each Pre event.
+                var model = event.getRenderer().getModel();
+                int lost = MadGodLimbs.lost(player);
+                hideMissingParts(model, lost);
+                if (lost >= 1) model.leftSleeve.visible = false;
+                if (lost >= 2) model.rightSleeve.visible = false;
+                if (lost >= 3) model.leftPants.visible = false;
+                if (lost >= 4) model.rightPants.visible = false;
                 return;
             }
 

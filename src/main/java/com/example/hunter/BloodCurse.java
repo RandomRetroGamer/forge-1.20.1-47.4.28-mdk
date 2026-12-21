@@ -40,7 +40,7 @@ public final class BloodCurse {
     }
 
     private static boolean canStart(ServerPlayer caster, ServerPlayer player) {
-        if (!eligible(player) || isCursed(player.getUUID())) {
+        if (!eligible(player) || MadGodLimbs.isDown(player) || isCursed(player.getUUID())) {
             caster.sendSystemMessage(Component.literal(
                 "Choose a living, uncursed Survival or Adventure player who isn't a Hunter or possessed."));
             return false;
@@ -123,7 +123,7 @@ public final class BloodCurse {
         ACTIVE.forEach((id, curse) -> {
             ServerPlayer player = server.getPlayerList().getPlayer(id);
             ServerPlayer quarry = server.getPlayerList().getPlayer(curse.quarry());
-            if (now >= curse.deadline() || !eligible(player) || !eligible(quarry)
+            if (now >= curse.deadline() || !eligible(player) || MadGodLimbs.isDown(player) || !eligible(quarry)
                     || player.serverLevel() != quarry.serverLevel() || !quarry.canHarmPlayer(player)) {
                 finish(server, id, curse);
                 return;

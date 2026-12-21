@@ -5,11 +5,14 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "mixins.hunter.refmap.json",
   "mixins": [
+    "DownedMovementMixin",
     "ChunkMapAccessor",
     "TrackedEntityInvoker",
     "TrackedEntityMixin"
   ],
   "client": [
+    "LimbArmorMixin",
+    "LimbHeldItemMixin",
     "CursedSkyMixin",
     "CursedSkylightMixin"
   ],
