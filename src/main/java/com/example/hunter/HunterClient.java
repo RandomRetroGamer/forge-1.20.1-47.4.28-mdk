@@ -61,6 +61,8 @@ public final class HunterClient {
     private static final int CHUNK_LINE_FADE_TICKS = 20;
     private static final KeyMapping OPEN_MENU =
         new KeyMapping("key.hunter.open_menu", GLFW.GLFW_KEY_Z, "key.categories.hunter");
+    private static final KeyMapping GRAB_THROW =
+        new KeyMapping("key.hunter.grab_throw", GLFW.GLFW_KEY_F, "key.categories.hunter");
     private static boolean menuKeyLatched;
     private static float fogIntensity;
     private static float fogTargetIntensity;
@@ -140,6 +142,7 @@ public final class HunterClient {
         @SubscribeEvent
         public static void registerKeys(RegisterKeyMappingsEvent event) {
             event.register(OPEN_MENU);
+            event.register(GRAB_THROW);
         }
     }
 
@@ -192,6 +195,11 @@ public final class HunterClient {
         public static void onTick(TickEvent.ClientTickEvent event) {
             if (event.phase != TickEvent.Phase.END) {
                 return;
+            }
+            while (GRAB_THROW.consumeClick()) {
+                if (Minecraft.getInstance().player != null && Minecraft.getInstance().screen == null) {
+                    HunterNetwork.sendGrabThrow();
+                }
             }
 
             // Only send one command for each physical key press.  The menu closes

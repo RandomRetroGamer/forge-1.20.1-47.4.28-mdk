@@ -205,6 +205,7 @@ public class HunterMod {
     @SubscribeEvent
     public void onAuraFogTick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
+        MadGodGrab.tick(event.getServer());
         AngerData anger = AngerData.get(event.getServer());
         anger.tickDeletions(event.getServer());
         if (infectionTestTicksRemaining > 0) {

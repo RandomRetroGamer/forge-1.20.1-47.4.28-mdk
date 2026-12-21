@@ -18,7 +18,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class HunterNetwork {
-    private static final String PROTOCOL_VERSION = "4";
+    private static final String PROTOCOL_VERSION = "5";
     private static final int OPEN_SCREEN_PACKET = 0;
     private static final int MENU_ACTION_PACKET = 1;
     private static final int CHUNK_INFECTION_PACKET = 5;
@@ -49,6 +49,11 @@ public final class HunterNetwork {
     );
 
     public static void register() {
+        CHANNEL.messageBuilder(GrabThrowPacket.class, 10, NetworkDirection.PLAY_TO_SERVER)
+            .encoder((packet, buffer) -> {})
+            .decoder(buffer -> new GrabThrowPacket())
+            .consumerMainThread(GrabThrowPacket::handle)
+            .add();
         CHANNEL.messageBuilder(BloodCursePacket.class, 9, NetworkDirection.PLAY_TO_CLIENT)
             .encoder(BloodCursePacket::encode)
             .decoder(BloodCursePacket::decode)
@@ -102,6 +107,18 @@ public final class HunterNetwork {
             .decoder(HunterAppearancePacket::decode)
             .consumerMainThread(HunterAppearancePacket::handle)
             .add();
+    }
+
+    static void sendGrabThrow() {
+        CHANNEL.sendToServer(new GrabThrowPacket());
+    }
+
+    private record GrabThrowPacket() {
+        private void handle(Supplier<NetworkEvent.Context> context) {
+            ServerPlayer player = context.get().getSender();
+            if (player != null) MadGodGrab.activate(player);
+            context.get().setPacketHandled(true);
+        }
     }
 
     static void sendBloodCurse(ServerPlayer player, ServerPlayer quarry) {

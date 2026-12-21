@@ -1,0 +1,84 @@
+package com.example.hunter;
+
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.ClipContext;
+
+final class MadGodGrab {
+    private static final Map<UUID, Entity> HELD = new HashMap<>();
+    private static final Map<Entity, Integer> THROWN = new HashMap<>();
+    private static final double FORCE = 3.0;
+
+    static void activate(ServerPlayer player) {
+        if (!player.isAlive() || !HunterManager.isHunter(player.getUUID())) return;
+        Entity held = HELD.remove(player.getUUID());
+        if (held != null && held.isAlive() && held.level() == player.level()) {
+            held.setDeltaMovement(player.getLookAngle().scale(FORCE));
+            held.hurtMarked = true;
+            THROWN.put(held, 100);
+            return;
+        }
+        Vec3 start = player.getEyePosition();
+        Vec3 end = start.add(player.getLookAngle().scale(8));
+        Vec3 blockHit = player.level().clip(new ClipContext(start, end, ClipContext.Block.COLLIDER,
+            ClipContext.Fluid.NONE, player)).getLocation();
+        double best = start.distanceToSqr(blockHit);
+        Entity target = null;
+        for (Entity candidate : player.level().getEntities(player, player.getBoundingBox().expandTowards(
+                player.getLookAngle().scale(8)).inflate(1), e -> e.isAlive() && e.isPickable())) {
+            var hit = candidate.getBoundingBox().inflate(0.3).clip(start, end);
+            if (hit.isPresent() && start.distanceToSqr(hit.get()) < best && !HELD.containsValue(candidate)) {
+                best = start.distanceToSqr(hit.get());
+                target = candidate;
+            }
+        }
+        if (target != null) {
+            target.stopRiding();
+            HELD.put(player.getUUID(), target);
+            THROWN.remove(target);
+        }
+    }
+
+    static void tick(MinecraftServer server) {
+        Iterator<Map.Entry<UUID, Entity>> heldIt = HELD.entrySet().iterator();
+        while (heldIt.hasNext()) {
+            var entry = heldIt.next();
+            ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
+            Entity target = entry.getValue();
+            if (player == null || !player.isAlive() || !HunterManager.isHunter(entry.getKey())
+                    || !target.isAlive() || target.level() != player.level()) {
+                heldIt.remove();
+                continue;
+            }
+            Vec3 position = player.getEyePosition().add(player.getLookAngle().scale(2.5));
+            target.teleportTo(position.x, position.y - target.getBbHeight() / 2, position.z);
+            target.setDeltaMovement(Vec3.ZERO);
+            target.fallDistance = 0;
+            target.hurtMarked = true;
+        }
+        Iterator<Map.Entry<Entity, Integer>> thrownIt = THROWN.entrySet().iterator();
+        while (thrownIt.hasNext()) {
+            var entry = thrownIt.next();
+            Entity target = entry.getKey();
+            if (!target.isAlive() || entry.getValue() <= 0) {
+                thrownIt.remove();
+            } else if (target.horizontalCollision || target.verticalCollision && target.onGround()) {
+                if (target instanceof LivingEntity living) {
+                    living.hurt(target.damageSources().generic(), (float) (FORCE * 12));
+                }
+                thrownIt.remove();
+            } else {
+                entry.setValue(entry.getValue() - 1);
+            }
+        }
+    }
+
+    private MadGodGrab() {}
+}
