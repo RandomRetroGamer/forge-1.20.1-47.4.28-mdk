@@ -16,6 +16,19 @@ final class MadGodGrab {
     private static final Map<UUID, Entity> HELD = new HashMap<>();
     private static final Map<Entity, Integer> THROWN = new HashMap<>();
     private static final double FORCE = 3.0;
+    private static boolean enabled = false;
+
+    static boolean isEnabled() {
+        return enabled;
+    }
+
+    static void setEnabled(boolean value) {
+        enabled = value;
+        if (!enabled) {
+            HELD.clear();
+            THROWN.clear();
+        }
+    }
 
     static boolean isThrown(Entity entity) {
         return THROWN.containsKey(entity);
@@ -32,12 +45,11 @@ final class MadGodGrab {
     }
 
     static void resetSession() {
-        HELD.clear();
-        THROWN.clear();
+        setEnabled(false);
     }
 
     static void activate(ServerPlayer player) {
-        if (!player.isAlive() || !HunterManager.isHunter(player.getUUID())) return;
+        if (!enabled || !player.isAlive() || !HunterManager.isHunter(player.getUUID())) return;
         Entity held = HELD.remove(player.getUUID());
         if (held != null && held.isAlive() && held.level() == player.level()) {
             // A limbless victim is put down, not launched into a wall.
@@ -75,6 +87,7 @@ final class MadGodGrab {
     }
 
     static void tick(MinecraftServer server) {
+        if (!enabled) return;
         Iterator<Map.Entry<UUID, Entity>> heldIt = HELD.entrySet().iterator();
         while (heldIt.hasNext()) {
             var entry = heldIt.next();
