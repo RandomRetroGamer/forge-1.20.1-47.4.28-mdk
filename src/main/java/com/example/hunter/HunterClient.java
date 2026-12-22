@@ -2,6 +2,7 @@ package com.example.hunter;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Camera;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
@@ -69,6 +70,12 @@ public final class HunterClient {
         if (lost >= 3) model.leftLeg.visible = false;
         if (lost >= 4) model.rightLeg.visible = false;
         if (lost >= 5) model.head.visible = model.hat.visible = false;
+        if (model instanceof PlayerModel<?> skin) {
+            if (lost >= 1) skin.leftSleeve.visible = false;
+            if (lost >= 2) skin.rightSleeve.visible = false;
+            if (lost >= 3) skin.leftPants.visible = false;
+            if (lost >= 4) skin.rightPants.visible = false;
+        }
     }
 
     private static final float FOG_COLOR_BLEND = 0.90F;
@@ -153,6 +160,7 @@ public final class HunterClient {
         @SubscribeEvent
         public static void registerEntityRenderers(EntityRenderersEvent.RegisterRenderers event) {
             event.registerEntityRenderer(HunterMod.DUMMY.get(), HunterDummyRenderer::new);
+            event.registerEntityRenderer(HunterMod.TEST_PLAYER.get(), LimbTestPlayerRenderer::new);
             event.registerEntityRenderer(HunterMod.HUNTER_ZOMBIE.get(), HunterZombieRenderer::new);
         }
 
@@ -437,13 +445,7 @@ public final class HunterClient {
             Player player = event.getEntity();
             if (!HUNTER_PLAYERS.contains(player.getUUID())) {
                 // PlayerRenderer resets visibility from the skin settings before each Pre event.
-                var model = event.getRenderer().getModel();
-                int lost = MadGodLimbs.lost(player);
-                hideMissingParts(model, lost);
-                if (lost >= 1) model.leftSleeve.visible = false;
-                if (lost >= 2) model.rightSleeve.visible = false;
-                if (lost >= 3) model.leftPants.visible = false;
-                if (lost >= 4) model.rightPants.visible = false;
+                hideMissingParts(event.getRenderer().getModel(), MadGodLimbs.lost(player));
                 return;
             }
 

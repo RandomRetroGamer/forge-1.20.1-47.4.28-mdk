@@ -43,7 +43,7 @@ public class HunterMod {
     @SubscribeEvent
     public void onThrownEntityFall(net.minecraftforge.event.entity.living.LivingFallEvent event) {
         if (MadGodGrab.isThrown(event.getEntity())
-                || (event.getEntity() instanceof ServerPlayer player && MadGodLimbs.isDown(player))) {
+                || MadGodLimbs.isDown(event.getEntity())) {
             event.setCanceled(true);
         }
     }
@@ -52,6 +52,9 @@ public class HunterMod {
     static final RegistryObject<Block> CORRUPTED_BLOCK = BLOCKS.register("corrupted_block", CorruptedBlock::new);
     private static final DeferredRegister<EntityType<?>> ENTITIES =
         DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, "hunter");
+    static final RegistryObject<EntityType<LimbTestPlayer>> TEST_PLAYER = ENTITIES.register("test_player",
+        () -> EntityType.Builder.of(LimbTestPlayer::new, MobCategory.MISC)
+            .sized(0.6F, 1.8F).noSave().updateInterval(1).build("hunter:test_player"));
     public static final RegistryObject<EntityType<HunterDummy>> DUMMY = ENTITIES.register("effect_dummy",
         () -> EntityType.Builder.of(HunterDummy::new, MobCategory.MISC)
             .sized(0.8F, 2.5F).clientTrackingRange(10).build("hunter:effect_dummy"));
@@ -83,6 +86,7 @@ public class HunterMod {
     }
 
     private void registerAttributes(EntityAttributeCreationEvent event) {
+        event.put(TEST_PLAYER.get(), LimbTestPlayer.createMobAttributes().build());
         event.put(DUMMY.get(), Villager.createAttributes().build());
         event.put(HUNTER_ZOMBIE.get(), net.minecraft.world.entity.monster.Zombie.createAttributes().build());
     }
@@ -165,6 +169,10 @@ public class HunterMod {
                             "Aura fog preview started for 6 seconds. It will not change your aura setting."));
                         return 1;
                     }))
+                    .then(Commands.literal("player").requires(s -> s.hasPermission(2)
+                        || (s.getEntity() instanceof ServerPlayer p && HunterManager.isHunter(p.getUUID())))
+                        .executes(c -> LimbTestPlayer.spawn(c.getSource()))
+                        .then(Commands.literal("remove").executes(c -> LimbTestPlayer.removeNearby(c.getSource()))))
                     .then(Commands.literal("dummy").requires(s -> s.hasPermission(2)
                         || (s.getEntity() instanceof ServerPlayer p && HunterManager.isHunter(p.getUUID())))
                         .executes(c -> spawnEffectTestNpc(c.getSource()))

@@ -41,7 +41,12 @@ final class MadGodGrab {
         Entity held = HELD.remove(player.getUUID());
         if (held != null && held.isAlive() && held.level() == player.level()) {
             // A limbless victim is put down, not launched into a wall.
-            if (held instanceof ServerPlayer victim && MadGodLimbs.isDown(victim)) return;
+            if (held instanceof LivingEntity victim && MadGodLimbs.isDown(victim)) {
+                held.setOnGround(false);
+                held.setDeltaMovement(0, -0.08D, 0);
+                held.hurtMarked = true;
+                return;
+            }
             held.setDeltaMovement(player.getLookAngle().scale(FORCE));
             held.hurtMarked = true;
             THROWN.put(held, 100);
@@ -83,7 +88,7 @@ final class MadGodGrab {
             Vec3 eye = player.getEyePosition();
             Vec3 look = player.getLookAngle();
             Vec3 position = eye.add(look.scale(2.5)).subtract(0, target.getBbHeight() / 2, 0);
-            if (target instanceof ServerPlayer) {
+            if (target instanceof ServerPlayer || target instanceof LimbTestPlayer) {
                 // Looking down at a prone player must not drag their hitbox through the floor.
                 double reach = 2.5;
                 while (!target.level().noCollision(target, target.getBoundingBox().move(position.subtract(target.position())))
