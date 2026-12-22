@@ -95,6 +95,14 @@ public class HunterMod {
     public void onCommands(RegisterCommandsEvent e) {
         e.getDispatcher().register(
             Commands.literal("hunter")
+                .then(Commands.literal("grab").requires(s -> s.hasPermission(2))
+                    .executes(c -> {
+                        c.getSource().sendSuccess(() -> Component.literal(
+                            "Grab / Throw is " + (MadGodGrab.isEnabled() ? "enabled." : "disabled.")), false);
+                        return 1;
+                    })
+                    .then(Commands.literal("on").executes(c -> setGrabEnabled(c.getSource(), true)))
+                    .then(Commands.literal("off").executes(c -> setGrabEnabled(c.getSource(), false))))
                 .then(Commands.literal("add").requires(s -> s.hasPermission(2))
                     .then(Commands.argument("player", EntityArgument.player()).executes(c -> {
                         HunterManager.addHunter(EntityArgument.getPlayer(c, "player"));
@@ -200,6 +208,13 @@ public class HunterMod {
         int points = AngerData.get(source.getServer()).get();
         source.sendSuccess(() -> Component.literal("Anger: " + points), false);
         return points;
+    }
+
+    private static int setGrabEnabled(CommandSourceStack source, boolean enabled) {
+        MadGodGrab.setEnabled(enabled);
+        source.sendSuccess(() -> Component.literal(
+            "Grab / Throw " + (enabled ? "enabled." : "disabled.")), true);
+        return 1;
     }
 
     @SubscribeEvent
