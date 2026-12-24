@@ -13,7 +13,7 @@ import net.minecraft.world.entity.LivingEntity;
 /** A single quiet proximity loop, independent of gaze, invisibility and abilities. */
 final class MadGodBreathing {
     private static final double RANGE = 12.0;
-    private static final float MAX_VOLUME = 0.18F;
+    private static final float MAX_VOLUME = 0.7F;
     private static final SoundEvent SOUND = SoundEvent.createVariableRangeEvent(
         ResourceLocation.fromNamespaceAndPath("hunter", "mad_god_breathing"));
     private static BreathingLoop loop;
@@ -36,14 +36,15 @@ final class MadGodBreathing {
             }
         }
         if (loop != null && loop.level != minecraft.level) clear(minecraft);
+        float targetVolume = nearest == null ? 0.0F
+            : MAX_VOLUME * (float) (1.0 - Math.sqrt(distanceSquared) / RANGE);
         if (nearest != null && (loop == null || !minecraft.getSoundManager().isActive(loop))) {
-            loop = new BreathingLoop(minecraft);
+            loop = new BreathingLoop(minecraft, targetVolume);
             minecraft.getSoundManager().play(loop);
         }
         if (loop != null) {
             // Only one loop even when multiple Mad Gods are nearby, preventing volume stacking.
-            loop.targetVolume = nearest == null ? 0.0F
-                : MAX_VOLUME * (float) (1.0 - Math.sqrt(distanceSquared) / RANGE);
+            loop.targetVolume = targetVolume;
         }
     }
 
@@ -56,10 +57,11 @@ final class MadGodBreathing {
         private final net.minecraft.client.multiplayer.ClientLevel level;
         private float targetVolume;
 
-        BreathingLoop(Minecraft minecraft) {
+        BreathingLoop(Minecraft minecraft, float initialVolume) {
             super(SOUND, SoundSource.HOSTILE, RandomSource.create());
             level = minecraft.level;
-            volume = 0.001F;
+            targetVolume = initialVolume;
+            volume = Math.min(initialVolume, 0.05F);
             looping = true;
             delay = 0;
             relative = true;
