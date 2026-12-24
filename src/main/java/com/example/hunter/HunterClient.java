@@ -246,6 +246,7 @@ public final class HunterClient {
                 return;
             }
             Minecraft minecraft = Minecraft.getInstance();
+            MadGodBreathing.tick(minecraft, HUNTER_PLAYERS);
             if (minecraft.player != null && minecraft.level != null && fogTargetIntensity > 0.0F) {
                 minecraft.getMusicManager().stopPlaying();
                 if (fogMusic == null || !minecraft.getSoundManager().isActive(fogMusic)) {
@@ -383,6 +384,7 @@ public final class HunterClient {
 
         @SubscribeEvent
         public static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+            MadGodBreathing.clear(Minecraft.getInstance());
             bloodQuarry = null;
             bloodDestination = Vec3.ZERO;
             showHunterEffects = hunterFogEnabled = hunterStareEnabled = false;
