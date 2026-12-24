@@ -1,4 +1,7 @@
 {
+  "mad_god_breathing": {
+    "sounds": [{"name": "hunter:mad_god_breathing", "stream": true}]
+  },
   "cursed_fog": {
     "sounds": [{"name": "hunter:cursed_fog", "stream": true}]
   },
