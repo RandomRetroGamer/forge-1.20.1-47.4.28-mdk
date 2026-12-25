@@ -419,6 +419,7 @@ public class HunterMod {
     }
 
     private void updateStareAura(ServerPlayer viewer, List<LivingEntity> stareHunters) {
+        StareProgress progress = stareProgress.get(viewer.getUUID());
         Entity staredHunter = null;
         double closestDistanceSq = Double.MAX_VALUE;
         for (LivingEntity hunter : stareHunters) {
@@ -426,15 +427,28 @@ public class HunterMod {
                 continue;
             }
             double distanceSq = viewer.distanceToSqr(hunter);
-            if (distanceSq > STARE_RANGE * STARE_RANGE || distanceSq >= closestDistanceSq
-                    || HunterManager.shouldHide(hunter, viewer) || !MadGodStare.isLookingAt(viewer, hunter)) {
-                continue;
+            if (distanceSq > STARE_RANGE * STARE_RANGE || HunterManager.shouldHide(hunter, viewer)) continue;
+            if (progress != null && progress.hunterId.equals(hunter.getUUID())) {
+                // Keep the same mask when two hunters cross. Allow one missed
+                // sample for the client's corrected rotation to reach the server.
+                if (!MadGodStare.canSee(viewer, MadGodStare.eyes(hunter))) continue;
+                if (!MadGodStare.isLookingAt(viewer, hunter)) {
+                    if (viewer.isAlive() && !progress.missedSample) {
+                        progress.missedSample = true;
+                        return; // No damage or progress while looking away.
+                    }
+                    continue;
+                }
+                progress.missedSample = false;
+                staredHunter = hunter;
+                break;
             }
+            if (distanceSq >= closestDistanceSq || !MadGodStare.isLookingAt(viewer, hunter)
+                    || !MadGodStare.canSee(viewer, MadGodStare.eyes(hunter))) continue;
             staredHunter = hunter;
             closestDistanceSq = distanceSq;
         }
 
-        StareProgress progress = stareProgress.get(viewer.getUUID());
         if (staredHunter == null || !viewer.isAlive()) {
             stareProgress.remove(viewer.getUUID());
             sendStareStateIfChanged(viewer, 0.0F, null);
@@ -469,6 +483,7 @@ public class HunterMod {
     private static final class StareProgress {
         private final UUID hunterId;
         private int ticks;
+        private boolean missedSample;
 
         private StareProgress(UUID hunterId, int ticks) {
             this.hunterId = hunterId;
@@ -530,4 +545,3 @@ public class HunterMod {
         }
     }
 }
-

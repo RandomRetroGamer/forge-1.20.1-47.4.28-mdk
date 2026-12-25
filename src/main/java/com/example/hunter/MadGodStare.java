@@ -1,5 +1,6 @@
 package com.example.hunter;
 
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
@@ -34,9 +35,27 @@ final class MadGodStare {
             .add(Vec3.directionFromRotation(pitch, yaw).scale(-FACE_Z * unit));
     }
 
+    // Only called for a server-confirmed capture. Follow the moving mask even
+    // if the player turned away between the server check and packet arrival.
+    static boolean focus(Player viewer, LivingEntity hunter) {
+        if (!viewer.isAlive() || !hunter.isAlive() || viewer.level() != hunter.level()
+                || viewer.distanceToSqr(hunter) > HunterMod.STARE_RANGE * HunterMod.STARE_RANGE) return false;
+        Vec3 target = eyes(hunter);
+        Vec3 delta = target.subtract(viewer.getEyePosition());
+        if (delta.lengthSqr() < 1.0E-10 || !canSee(viewer, target)) return false;
+
+        if (delta.horizontalDistanceSqr() > 1.0E-10) {
+            float yaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
+            viewer.setYRot(viewer.getYRot() + Mth.wrapDegrees(yaw - viewer.getYRot()));
+        }
+        viewer.setXRot((float) Math.toDegrees(Math.atan2(-delta.y, delta.horizontalDistance())));
+        return true;
+    }
+
     static boolean isLookingAt(Player viewer, LivingEntity hunter) {
         Vec3 start = viewer.getEyePosition();
-        Vec3 look = viewer.getViewVector(1.0F);
+        // Server head animation can lag behind the rotation sent by the local player.
+        Vec3 look = viewer.getLookAngle();
         Vec3 end = start.add(look.scale(HunterMod.STARE_RANGE + 3.0D));
         double unit = scale(hunter) / 16.0D;
         Vec3 neck = neck(hunter);

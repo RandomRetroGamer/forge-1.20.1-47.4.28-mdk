@@ -24,6 +24,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.Vec3;
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
@@ -38,6 +39,7 @@ import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.event.RenderArmEvent;
 import net.minecraftforge.client.event.RenderHandEvent;
 import net.minecraftforge.client.event.RenderAvatarEvent;
+import net.minecraftforge.client.settings.KeyModifier;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.listener.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -81,10 +83,35 @@ public final class HunterClient {
     private static final KeyMapping.Category CATEGORY =
         KeyMapping.Category.register(Identifier.fromNamespaceAndPath("hunter", "controls"));
     private static final KeyMapping OPEN_MENU =
-        new KeyMapping("key.hunter.open_menu", 'Z', CATEGORY);
+        new KeyMapping("key.hunter.open_menu", InputConstants.KEY_Z, CATEGORY);
     private static final KeyMapping GRAB_THROW =
-        new KeyMapping("key.hunter.grab_throw", 'F', CATEGORY);
+        new KeyMapping("key.hunter.grab_throw", InputConstants.KEY_F, CATEGORY);
+    private static boolean checkedBindings;
     private static boolean menuKeyLatched;
+
+    // The first 26.4 build saved ASCII Z/F as SDL Numpad 2/Print Screen.
+    // Only migrate the exact old default pair, not individual custom bindings.
+    private static void migrateBindings() {
+        if (OPEN_MENU.getKey().equals(InputConstants.Type.KEYBOARD.getOrCreate(InputConstants.KEY_NUMPAD2))
+                && GRAB_THROW.getKey().equals(InputConstants.Type.KEYBOARD.getOrCreate(InputConstants.KEY_PRINTSCREEN))
+                && OPEN_MENU.getKeyModifier() == KeyModifier.NONE
+                && GRAB_THROW.getKeyModifier() == KeyModifier.NONE) {
+            OPEN_MENU.setToDefault();
+            GRAB_THROW.setToDefault();
+            KeyMapping.resetMapping();
+            Minecraft.getInstance().options.save();
+        }
+    }
+
+    static boolean consumeMenuPress() {
+        // Drain repeat events but keep taps that began and ended between ticks.
+        boolean clicked = false;
+        while (OPEN_MENU.consumeClick()) clicked = true;
+        boolean pressed = clicked && !menuKeyLatched;
+        menuKeyLatched = OPEN_MENU.isDown();
+        return pressed;
+    }
+
     private static float fogIntensity;
     private static float fogTargetIntensity;
     private static final SoundEvent FOG_SOUND = SoundEvent.createVariableRangeEvent(
@@ -102,6 +129,7 @@ public final class HunterClient {
     private static float previousZoom;
     private static float stareZoom;
     private static UUID stareHunterId;
+    private static boolean stareLocked;
     private static UUID bloodQuarry;
     private static Vec3 bloodDestination = Vec3.ZERO;
 
@@ -235,28 +263,19 @@ public final class HunterClient {
 
         @SubscribeEvent
         public static void onTick(TickEvent.ClientTickEvent.Post event) {
-            while (GRAB_THROW.consumeClick()) {
-                if (Minecraft.getInstance().player != null && Minecraft.getInstance().gui.screen() == null) {
-                    HunterNetwork.sendGrabThrow();
-                }
-            }
-
-            // Only send one command for each physical key press.  The menu closes
-            // after an ability, and consuming repeated key events here could spam
-            // /hunter menu until the server kicks the hunter.
-            if (OPEN_MENU.isDown() && !menuKeyLatched) {
-                menuKeyLatched = true;
-                Minecraft minecraft = Minecraft.getInstance();
-                if (minecraft.player != null) {
-                    minecraft.player.connection.sendCommand("hunter menu");
-                }
-            } else if (!OPEN_MENU.isDown()) {
-                menuKeyLatched = false;
-            }
-            if (Minecraft.getInstance().isPaused()) {
-                return;
-            }
             Minecraft minecraft = Minecraft.getInstance();
+            if (!checkedBindings && minecraft.isGameLoadFinished()) {
+                migrateBindings();
+                checkedBindings = true;
+            }
+            boolean inGame = minecraft.player != null && minecraft.gui.screen() == null;
+            while (GRAB_THROW.consumeClick()) {
+                if (inGame) HunterNetwork.sendGrabThrow();
+            }
+            if (consumeMenuPress() && inGame) {
+                minecraft.player.connection.sendCommand("hunter menu");
+            }
+            if (minecraft.isPaused()) return;
             MadGodBreathing.tick(minecraft, HUNTER_PLAYERS);
             MadGodScreaming.tick(minecraft, stareCue == StareCue.SCREAM ? stareIntensity : 0.0F);
             if (minecraft.player != null && minecraft.level != null && fogTargetIntensity > 0.0F) {
@@ -279,12 +298,12 @@ public final class HunterClient {
                 spawnFogSnow(Minecraft.getInstance(), fogIntensity);
             }
             previousZoom = stareZoom;
+            updateStareLock(minecraft);
             stareZoom = Mth.approach(stareZoom, stareIntensity, 0.04F);
             if (stareIntensity > 0.0F) {
                 stareTicks++;
                 previousFeedRows = feedRows;
                 feedRows += (2.5D + 5.5D * stareIntensity) / 20.0D;
-                if (bloodQuarry == null) applyStareAimAssist();
             } else {
                 stareTicks = 0;
                 previousFeedRows = feedRows = 0.0D;
@@ -402,6 +421,7 @@ public final class HunterClient {
             clearStareCue(Minecraft.getInstance());
             activeEyesTarget = null;
             previousEyesOpacity = eyesOpacity = 0.0F;
+            stareLocked = false;
             stareHunterId = null;
             stareIntensity = 0.0F;
             fogIntensity = fogTargetIntensity = previousFogIntensity = 0.0F;
@@ -546,46 +566,17 @@ public final class HunterClient {
             event.setYaw(event.getYaw() + wave * shake);
             event.setPitch(event.getPitch() + (float) Math.cos(stareTicks * 1.1F) * shake);
         }
+    }
 
-        private static void applyStareAimAssist() {
-            Minecraft minecraft = Minecraft.getInstance();
-            if (stareHunterId == null || minecraft.player == null || minecraft.level == null) {
-                return;
-            }
+    public static boolean isStareLocked() {
+        return stareLocked && bloodQuarry == null;
+    }
 
-            LivingEntity hunter = minecraft.level.getEntitiesOfClass(
-                LivingEntity.class, minecraft.player.getBoundingBox().inflate(32.0D),
-                entity -> stareHunterId.equals(entity.getUUID()))
-                .stream().findFirst().orElse(null);
-            if (hunter == null || minecraft.getCameraEntity() != minecraft.player
-                    || !minecraft.player.isAlive()) {
-                return;
-            }
-
-            Vec3 aimPoint = MadGodStare.eyes(hunter);
-            if (!MadGodStare.canSee(minecraft.player, aimPoint)) return;
-            Vec3 toHunter = aimPoint.subtract(minecraft.player.getEyePosition());
-            double horizontalDistance = Math.sqrt(toHunter.x * toHunter.x + toHunter.z * toHunter.z);
-            if (toHunter.lengthSqr() == 0.0D) {
-                return;
-            }
-
-            float targetYaw = (float) Math.toDegrees(Math.atan2(-toHunter.x, toHunter.z));
-            float targetPitch = (float) Math.toDegrees(Math.atan2(-toHunter.y, horizontalDistance));
-            float yawDifference = Mth.wrapDegrees(targetYaw - minecraft.player.getYRot());
-            float pitchDifference = targetPitch - minecraft.player.getXRot();
-            if ((Math.abs(yawDifference) > 35.0F || Math.abs(pitchDifference) > 25.0F)
-                    && !MadGodStare.isLookingAt(minecraft.player, hunter)) {
-                return;
-            }
-
-            float assistStrength = 0.25F + stareIntensity * 0.35F;
-            float maxStep = 3.0F + stareIntensity * 5.0F;
-            minecraft.player.setYRot(minecraft.player.getYRot()
-                + Math.clamp(yawDifference * assistStrength, -maxStep, maxStep));
-            minecraft.player.setXRot(minecraft.player.getXRot()
-                + Math.clamp(pitchDifference * assistStrength, -maxStep, maxStep));
-        }
+    private static void updateStareLock(Minecraft minecraft) {
+        stareLocked = stareIntensity > 0 && stareHunterId != null && bloodQuarry == null
+            && minecraft.player != null && minecraft.level != null && minecraft.getCameraEntity() == minecraft.player
+            && minecraft.level.getEntity(stareHunterId) instanceof LivingEntity hunter
+            && MadGodStare.focus(minecraft.player, hunter);
     }
 
     public static void openHunterScreen(List<HunterNetwork.PlayerOption> players, UUID chosen,
@@ -666,6 +657,7 @@ public final class HunterClient {
         }
         stareIntensity = Math.max(0.0F, Math.min(1.0F, intensity));
         stareHunterId = hunterId;
+        updateStareLock(minecraft);
         MadGodScreaming.tick(minecraft, stareCue == StareCue.SCREAM ? stareIntensity : 0.0F);
     }
 
@@ -677,4 +669,3 @@ public final class HunterClient {
     private HunterClient() {
     }
 }
-

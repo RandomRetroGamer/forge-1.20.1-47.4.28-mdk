@@ -50,6 +50,26 @@ public final class HunterGameTests {
         target.discard();
         var dummy = test.spawn(HunterMod.DUMMY.get(), 0, 1, 0);
         test.assertTrue(HunterDummy.LOADED.contains(dummy), "Dummy tracking");
+        var viewer = test.makeMockPlayer(GameType.SURVIVAL);
+        // Test in open air above the structure's invisible barrier walls.
+        dummy.setPos(dummy.position().add(0, 12, 0));
+        viewer.setPos(dummy.position().add(0, 0, -5));
+        viewer.setYRot(175);
+        viewer.setXRot(70);
+        test.assertTrue(!MadGodStare.isLookingAt(viewer, dummy), "No capture before looking");
+        test.assertTrue(MadGodStare.focus(viewer, dummy), "Clear path to mask");
+        test.assertTrue(MadGodStare.isLookingAt(viewer, dummy),
+            "Recover a large turn after capture");
+        dummy.setPos(dummy.position().add(3, 0, 0));
+        test.assertTrue(MadGodStare.focus(viewer, dummy) && viewer.getLookAngle().dot(
+            MadGodStare.eyes(dummy).subtract(viewer.getEyePosition()).normalize()) > 0.99999, "Track moving mask");
+        var cover = BlockPos.containing(viewer.getEyePosition().lerp(MadGodStare.eyes(dummy), 0.5));
+        var original = level.getBlockState(cover);
+        level.setBlockAndUpdate(cover, Blocks.STONE.defaultBlockState());
+        test.assertTrue(!MadGodStare.focus(viewer, dummy), "Cover releases capture");
+        level.setBlockAndUpdate(cover, original);
+        viewer.setPos(dummy.position().add(0, 0, 31));
+        test.assertTrue(!MadGodStare.focus(viewer, dummy), "Range releases capture");
         dummy.discard();
         test.assertTrue(!HunterDummy.LOADED.contains(dummy), "Dummy removal");
         test.spawn(HunterMod.HUNTER_ZOMBIE.get(), 0, 1, 0).discard();
