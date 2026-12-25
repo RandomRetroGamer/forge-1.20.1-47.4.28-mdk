@@ -4,7 +4,7 @@ import java.util.Set;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
@@ -15,7 +15,7 @@ final class MadGodBreathing {
     private static final double RANGE = 12.0;
     private static final float MAX_VOLUME = 0.7F;
     private static final SoundEvent SOUND = SoundEvent.createVariableRangeEvent(
-        ResourceLocation.fromNamespaceAndPath("hunter", "mad_god_breathing"));
+        Identifier.fromNamespaceAndPath("hunter", "mad_god_breathing"));
     private static BreathingLoop loop;
 
     static void tick(Minecraft minecraft, Set<UUID> hunters) {

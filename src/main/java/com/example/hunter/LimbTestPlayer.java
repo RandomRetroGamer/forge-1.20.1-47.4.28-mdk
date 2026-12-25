@@ -28,9 +28,9 @@ final class LimbTestPlayer extends Mob {
     }
 
     @Override
-    protected void defineSynchedData() {
-        super.defineSynchedData();
-        entityData.define(LOST, 0);
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(LOST, 0);
     }
 
     int lost() {
@@ -43,18 +43,18 @@ final class LimbTestPlayer extends Mob {
     }
 
     @Override
-    public EntityDimensions getDimensions(Pose pose) {
-        return pose == Pose.SWIMMING ? EntityDimensions.scalable(0.6F, 0.6F) : super.getDimensions(pose);
+    public EntityDimensions getDefaultDimensions(Pose pose) {
+        return pose == Pose.SWIMMING ? EntityDimensions.scalable(0.6F, 0.6F) : super.getDefaultDimensions(pose);
     }
 
     static int spawn(CommandSourceStack source) throws CommandSyntaxException {
         var player = source.getPlayerOrException();
-        var level = player.serverLevel();
+        var level = player.level();
         var target = new LimbTestPlayer(HunterMod.TEST_PLAYER.get(), level);
         Vec3 forward = Vec3.directionFromRotation(0, player.getYRot());
         Vec3 pos = player.position().add(forward.scale(3));
         float yaw = player.getYRot() + 180;
-        target.moveTo(pos.x, pos.y, pos.z, yaw, 0);
+        target.snapTo(pos.x, pos.y, pos.z, yaw, 0);
         target.setYHeadRot(yaw);
         target.setYBodyRot(yaw);
         if (!level.noCollision(target) || !level.addFreshEntity(target)) {
@@ -68,7 +68,7 @@ final class LimbTestPlayer extends Mob {
 
     static int removeNearby(CommandSourceStack source) throws CommandSyntaxException {
         var player = source.getPlayerOrException();
-        var targets = player.serverLevel().getEntitiesOfClass(LimbTestPlayer.class, player.getBoundingBox().inflate(64));
+        var targets = player.level().getEntitiesOfClass(LimbTestPlayer.class, player.getBoundingBox().inflate(64));
         targets.forEach(Entity::discard);
         source.sendSuccess(() -> Component.literal("Removed " + targets.size() + " nearby test player(s)."), false);
         return targets.size();

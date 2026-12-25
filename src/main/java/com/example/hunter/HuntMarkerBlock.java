@@ -9,9 +9,9 @@ import net.minecraft.world.level.material.PushReaction;
 
 final class HuntMarkerBlock extends Block {
     HuntMarkerBlock() {
-        super(Properties.of().strength(-1.0F, 3600000.0F).noLootTable()
-            .lightLevel(state -> 15).emissiveRendering((state, level, pos) -> true)
-            .pushReaction(PushReaction.BLOCK));
+        super(Properties.of().setId(HunterMod.BLOCKS.key("hunt_marker")).strength(-1.0F, 3600000.0F).noLootTable()
+            .lightLevel(state -> 15).emissiveRendering(state -> true)
+            .pushReaction(PushReaction.IMMOVEABLE));
     }
 
     @Override

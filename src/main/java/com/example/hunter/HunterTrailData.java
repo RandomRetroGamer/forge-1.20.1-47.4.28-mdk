@@ -11,7 +11,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
-import net.minecraft.nbt.Tag;
+import net.minecraft.world.level.saveddata.SavedDataType;
+import net.minecraft.resources.Identifier;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Blocks;
@@ -19,45 +21,45 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.saveddata.SavedData;
 
 public final class HunterTrailData extends SavedData {
-    private static final String DATA_NAME = "hunter_temporary_trail";
+    static final SavedDataType<HunterTrailData> TYPE = new SavedDataType<>(
+        Identifier.fromNamespaceAndPath("hunter", "hunter_temporary_trail"), HunterTrailData::new,
+        CompoundTag.CODEC.xmap(HunterTrailData::load, data -> data.save(new CompoundTag())), null);
     private static final long TRAIL_DURATION_TICKS = 60;
     private static final long CRACK_DURATION_TICKS = 20 * 30;
-    private static final BlockState TRAIL_STATE = Blocks.BLACK_CONCRETE.defaultBlockState();
+    private static final BlockState TRAIL_STATE = Blocks.CONCRETE.pick(net.minecraft.world.item.DyeColor.BLACK).defaultBlockState();
     private final Map<BlockPos, RestoreEntry> temporaryBlocks = new HashMap<>();
     private final ArrayDeque<CrackTip> growingCracks = new ArrayDeque<>();
 
     public static HunterTrailData get(ServerLevel level) {
         return level.getDataStorage()
-            .computeIfAbsent(HunterTrailData::load, HunterTrailData::new, DATA_NAME);
+            .computeIfAbsent(TYPE);
     }
 
     public static HunterTrailData load(CompoundTag tag) {
         HunterTrailData data = new HunterTrailData();
-        ListTag blocks = tag.getList("blocks", Tag.TAG_COMPOUND);
+        ListTag blocks = tag.getListOrEmpty("blocks");
         for (int i = 0; i < blocks.size(); i++) {
-            CompoundTag block = blocks.getCompound(i);
-            BlockPos pos = BlockPos.of(block.getLong("pos"));
+            CompoundTag block = blocks.getCompoundOrEmpty(i);
+            BlockPos pos = BlockPos.of(block.getLongOr("pos", 0L));
             BlockState originalState = NbtUtils.readBlockState(
-                BuiltInRegistries.BLOCK.asLookup(), block.getCompound("state")
+                BuiltInRegistries.BLOCK, block.getCompoundOrEmpty("state")
             );
             RestoreEntry entry = new RestoreEntry(originalState);
-            ListTag owners = block.getList("owners", Tag.TAG_COMPOUND);
+            ListTag owners = block.getListOrEmpty("owners");
             for (int ownerIndex = 0; ownerIndex < owners.size(); ownerIndex++) {
-                CompoundTag owner = owners.getCompound(ownerIndex);
-                if (owner.hasUUID("id")) {
-                    entry.owners.put(owner.getUUID("id"), owner.getLong("expires"));
-                }
+                CompoundTag owner = owners.getCompoundOrEmpty(ownerIndex);
+                owner.read("id", UUIDUtil.CODEC).ifPresent(id ->
+                    entry.owners.put(id, owner.getLongOr("expires", 0L)));
             }
             if (entry.owners.isEmpty() && block.contains("expires")) {
-                entry.owners.put(new UUID(0, 0), block.getLong("expires"));
+                entry.owners.put(new UUID(0, 0), block.getLongOr("expires", 0L));
             }
             data.temporaryBlocks.put(pos, entry);
         }
         return data;
     }
 
-    @Override
-    public CompoundTag save(CompoundTag tag) {
+    private CompoundTag save(CompoundTag tag) {
         ListTag blocks = new ListTag();
         temporaryBlocks.forEach((pos, entry) -> {
             CompoundTag block = new CompoundTag();
@@ -66,7 +68,7 @@ public final class HunterTrailData extends SavedData {
             ListTag owners = new ListTag();
             entry.owners.forEach((ownerId, expiresAt) -> {
                 CompoundTag owner = new CompoundTag();
-                owner.putUUID("id", ownerId);
+                owner.store("id", UUIDUtil.CODEC, ownerId);
                 owner.putLong("expires", expiresAt);
                 owners.add(owner);
             });
@@ -116,13 +118,13 @@ public final class HunterTrailData extends SavedData {
 
     public boolean startCracks(ServerLevel level, BlockPos feet) {
         UUID crackId = UUID.randomUUID(); // Independent of the hunter's walking trail.
-        BlockPos origin = findSurface(level, feet, level.getMinBuildHeight());
+        BlockPos origin = findSurface(level, feet, level.getMinY());
         if (origin == null || !blacken(level, origin, crackId, CRACK_DURATION_TICKS)) return false;
 
-        double rotation = level.random.nextDouble() * 2 * Math.PI;
+        double rotation = level.getRandom().nextDouble() * 2 * Math.PI;
         for (int arm = 0; arm < 5; arm++) {
             growingCracks.add(new CrackTip(origin, rotation + arm * 2 * Math.PI / 5,
-                12 + level.random.nextInt(6), true, crackId));
+                12 + level.getRandom().nextInt(6), true, crackId));
         }
         return true;
     }
@@ -130,8 +132,8 @@ public final class HunterTrailData extends SavedData {
     private static BlockPos findSurface(ServerLevel level, BlockPos top, int bottomY) {
         if (!level.getWorldBorder().isWithinBounds(top)
                 || level.getChunkSource().getChunkNow(top.getX() >> 4, top.getZ() >> 4) == null) return null;
-        top = new BlockPos(top.getX(), Math.min(top.getY(), level.getMaxBuildHeight() - 1), top.getZ());
-        bottomY = Math.max(bottomY, level.getMinBuildHeight());
+        top = new BlockPos(top.getX(), Math.min(top.getY(), level.getMaxY()), top.getZ());
+        bottomY = Math.max(bottomY, level.getMinY());
         for (BlockPos pos = top; pos.getY() >= bottomY; pos = pos.below()) {
             BlockState state = level.getBlockState(pos);
             if (!state.getCollisionShape(level, pos).isEmpty()) {
@@ -146,7 +148,7 @@ public final class HunterTrailData extends SavedData {
     public void growCracks(ServerLevel level) {
         for (int count = growingCracks.size(); count > 0; count--) {
             CrackTip tip = growingCracks.remove();
-            double heading = tip.heading + (level.random.nextDouble() - 0.5) * 1.2;
+            double heading = tip.heading + (level.getRandom().nextDouble() - 0.5) * 1.2;
             int dx = (int) Math.round(Math.cos(heading));
             int dz = (int) Math.round(Math.sin(heading));
             BlockPos next = findSurface(level, tip.pos.offset(dx, 1, dz), tip.pos.getY() - 1);
@@ -155,7 +157,7 @@ public final class HunterTrailData extends SavedData {
                 growingCracks.add(new CrackTip(next, heading, tip.remaining - 1, tip.main, tip.owner));
             }
             if (tip.main && tip.remaining == 9) {
-                double fork = heading + (level.random.nextBoolean() ? 1.1 : -1.1);
+                double fork = heading + (level.getRandom().nextBoolean() ? 1.1 : -1.1);
                 growingCracks.add(new CrackTip(next, fork, 6, false, tip.owner));
             }
         }
@@ -205,7 +207,7 @@ public final class HunterTrailData extends SavedData {
     }
 
     public static void clearHunterTrail(ServerPlayer hunter) {
-        for (ServerLevel level : hunter.server.getAllLevels()) {
+        for (ServerLevel level : hunter.level().getServer().getAllLevels()) {
             get(level).clearOwner(level, hunter.getUUID());
         }
     }
@@ -225,7 +227,7 @@ public final class HunterTrailData extends SavedData {
             && !state.hasBlockEntity()
             && level.getBlockEntity(pos) == null
             && state.getDestroySpeed(level, pos) >= 0.0F
-            && state.isSolidRender(level, pos)
+            && state.isSolidRender()
             && state.getFluidState().isEmpty();
     }
 

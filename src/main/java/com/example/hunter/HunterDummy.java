@@ -4,7 +4,7 @@ import java.util.HashSet;
 import java.util.Set;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.level.Level;
 
 public class HunterDummy extends Villager {
@@ -12,15 +12,15 @@ public class HunterDummy extends Villager {
     static final Set<HunterDummy> LOADED = new HashSet<>();
 
     @Override
-    public void onAddedToWorld() {
-        super.onAddedToWorld();
+    public void onAddedToLevel() {
+        super.onAddedToLevel();
         if (level() instanceof ServerLevel) LOADED.add(this);
     }
 
     @Override
-    public void onRemovedFromWorld() {
+    public void onRemovedFromLevel() {
         if (level() instanceof ServerLevel) LOADED.remove(this);
-        super.onRemovedFromWorld();
+        super.onRemovedFromLevel();
     }
 
     public HunterDummy(EntityType<? extends Villager> type, Level level) {

@@ -2,7 +2,7 @@ package com.example.hunter;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
@@ -11,7 +11,7 @@ import net.minecraft.util.RandomSource;
 final class MadGodScreaming {
     private static final int FADE_OUT_TICKS = 60;
     private static final SoundEvent SOUND = SoundEvent.createVariableRangeEvent(
-        ResourceLocation.fromNamespaceAndPath("hunter", "mad_god_screaming"));
+        Identifier.fromNamespaceAndPath("hunter", "mad_god_screaming"));
     private static ScreamLoop loop;
 
     static void tick(Minecraft minecraft, float intensity) {

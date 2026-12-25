@@ -3,23 +3,21 @@ package com.example.hunter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import java.util.function.Supplier;
 
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkDirection;
-import net.minecraftforge.network.NetworkEvent;
-import net.minecraftforge.network.NetworkRegistry;
+import net.minecraftforge.event.network.CustomPayloadEvent;
+import net.minecraftforge.network.ChannelBuilder;
 import net.minecraftforge.network.PacketDistributor;
-import net.minecraftforge.network.simple.SimpleChannel;
+import net.minecraftforge.network.SimpleChannel;
 
 public final class HunterNetwork {
-    private static final String PROTOCOL_VERSION = "7";
+    private static final int PROTOCOL_VERSION = 8;
     private static final int OPEN_SCREEN_PACKET = 0;
     private static final int MENU_ACTION_PACKET = 1;
     private static final int CHUNK_EFFECT_PACKET = 5;
@@ -41,12 +39,8 @@ public final class HunterNetwork {
     static final int MODE_RED_BLOCK_HUNT = 13;
     static final int MODE_ZOMBIES = 14;
     static final int MODE_BLOOD_CURSE = 15;
-    private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-        ResourceLocation.fromNamespaceAndPath("hunter", "main"),
-        () -> PROTOCOL_VERSION,
-        PROTOCOL_VERSION::equals,
-        PROTOCOL_VERSION::equals
-    );
+    private static final SimpleChannel CHANNEL = ChannelBuilder.named(
+        Identifier.fromNamespaceAndPath("hunter", "main")).networkProtocolVersion(PROTOCOL_VERSION).simpleChannel();
 
     public static void register() {
         CHANNEL.messageBuilder(LimbPacket.class, 11, NetworkDirection.PLAY_TO_CLIENT)
@@ -108,47 +102,44 @@ public final class HunterNetwork {
             .decoder(HunterAppearancePacket::decode)
             .consumerMainThread(HunterAppearancePacket::handle)
             .add();
+        CHANNEL.build();
     }
 
     static void syncLimbs(ServerPlayer player) {
-        CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
-            new LimbPacket(player.getUUID(), MadGodLimbs.lost(player)));
+        CHANNEL.send(new LimbPacket(player.getUUID(), MadGodLimbs.lost(player)), PacketDistributor.TRACKING_ENTITY_AND_SELF.with(player));
     }
 
     static void sendLimbs(ServerPlayer viewer, ServerPlayer player) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
-            new LimbPacket(player.getUUID(), MadGodLimbs.lost(player)));
+        CHANNEL.send(new LimbPacket(player.getUUID(), MadGodLimbs.lost(player)), PacketDistributor.PLAYER.with(viewer));
     }
 
     private record LimbPacket(UUID player, int lost) {
-        private void handle(Supplier<NetworkEvent.Context> context) {
-            context.get().setPacketHandled(true);
-            DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> HunterClient.setLostLimbs(player, lost));
+        private void handle(CustomPayloadEvent.Context context) {
+            HunterClient.setLostLimbs(player, lost);
         }
     }
 
     static void sendGrabThrow() {
-        CHANNEL.sendToServer(new GrabThrowPacket());
+        CHANNEL.send(new GrabThrowPacket(), PacketDistributor.SERVER.noArg());
     }
 
     private record GrabThrowPacket() {
-        private void handle(Supplier<NetworkEvent.Context> context) {
-            ServerPlayer player = context.get().getSender();
+        private void handle(CustomPayloadEvent.Context context) {
+            ServerPlayer player = context.getSender();
             if (player != null) MadGodGrab.activate(player);
-            context.get().setPacketHandled(true);
         }
     }
 
     static void sendBloodCurse(ServerPlayer player, ServerPlayer quarry) {
         BloodCursePacket packet = quarry == null ? new BloodCursePacket(null, Vec3.ZERO)
             : new BloodCursePacket(quarry.getUUID(), quarry.getEyePosition());
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), packet);
+        CHANNEL.send(packet, PacketDistributor.PLAYER.with(player));
     }
 
     private record BloodCursePacket(UUID quarry, Vec3 destination) {
         private void encode(FriendlyByteBuf buffer) {
-            buffer.writeNullable(quarry, FriendlyByteBuf::writeUUID);
+            buffer.writeBoolean(quarry != null);
+            if (quarry != null) buffer.writeUUID(quarry);
             if (quarry != null) {
                 buffer.writeDouble(destination.x);
                 buffer.writeDouble(destination.y);
@@ -157,15 +148,13 @@ public final class HunterNetwork {
         }
 
         private static BloodCursePacket decode(FriendlyByteBuf buffer) {
-            UUID quarry = buffer.readNullable(FriendlyByteBuf::readUUID);
+            UUID quarry = buffer.readBoolean() ? buffer.readUUID() : null;
             return new BloodCursePacket(quarry, quarry == null ? Vec3.ZERO
                 : new Vec3(buffer.readDouble(), buffer.readDouble(), buffer.readDouble()));
         }
 
-        private void handle(Supplier<NetworkEvent.Context> context) {
-            context.get().setPacketHandled(true);
-            DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> HunterClient.setBloodCurse(quarry, destination));
+        private void handle(CustomPayloadEvent.Context context) {
+            HunterClient.setBloodCurse(quarry, destination);
         }
     }
 
@@ -174,43 +163,41 @@ public final class HunterNetwork {
     }
 
     private static void sendMenu(ServerPlayer hunter, boolean refresh) {
-        List<PlayerOption> players = hunter.server.getPlayerList().getPlayers().stream()
+        List<PlayerOption> players = hunter.level().getServer().getPlayerList().getPlayers().stream()
             .filter(player -> !player.getUUID().equals(hunter.getUUID()))
-            .map(player -> new PlayerOption(player.getUUID(), player.getGameProfile().getName()))
+            .map(player -> new PlayerOption(player.getUUID(), player.getGameProfile().name()))
             .toList();
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> hunter), new OpenScreenPacket(
+        CHANNEL.send(new OpenScreenPacket(
             players,
             HunterManager.chosenFor(hunter.getUUID()),
             HunterManager.appearsToEveryone(hunter.getUUID()),
             HunterManager.isAuraEnabled(hunter),
             HunterManager.isStareAuraEnabled(hunter),
-            AngerData.get(hunter.server).get(), refresh
-        ));
+            AngerData.get(hunter.level().getServer()).get(), refresh
+        ), PacketDistributor.PLAYER.with(hunter));
     }
 
     public static void broadcastHunterAppearance(UUID playerId, boolean isHunter) {
-        CHANNEL.send(PacketDistributor.ALL.noArg(),
-            new HunterAppearancePacket(playerId, isHunter));
+        CHANNEL.send(new HunterAppearancePacket(playerId, isHunter), PacketDistributor.ALL.noArg());
     }
 
     public static void sendHunterAppearancesTo(ServerPlayer viewer) {
-        for (ServerPlayer hunter : viewer.server.getPlayerList().getPlayers()) {
+        for (ServerPlayer hunter : viewer.level().getServer().getPlayerList().getPlayers()) {
             if (hunter != viewer && HunterManager.isHunter(hunter.getUUID())) {
-                CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
-                    new HunterAppearancePacket(hunter.getUUID(), true));
+                CHANNEL.send(new HunterAppearancePacket(hunter.getUUID(), true), PacketDistributor.PLAYER.with(viewer));
             }
         }
     }
 
     public static void sendFogState(ServerPlayer viewer, float intensity) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new FogStatePacket(intensity));
+        CHANNEL.send(new FogStatePacket(intensity), PacketDistributor.PLAYER.with(viewer));
     }
 
     public static void sendHunterEffects(ServerPlayer player) {
         boolean hunter = HunterManager.isHunter(player.getUUID());
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new HunterEffectsPacket(
+        CHANNEL.send(new HunterEffectsPacket(
             hunter, hunter && HunterManager.isAuraEnabled(player),
-            hunter && HunterManager.isStareAuraEnabled(player)));
+            hunter && HunterManager.isStareAuraEnabled(player)), PacketDistributor.PLAYER.with(player));
     }
 
     private record HunterEffectsPacket(boolean hunter, boolean fog, boolean stare) {
@@ -224,26 +211,23 @@ public final class HunterNetwork {
             return new HunterEffectsPacket(buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean());
         }
 
-        private void handle(Supplier<NetworkEvent.Context> context) {
-            context.get().setPacketHandled(true);
-            DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> HunterClient.setHunterEffects(hunter, fog, stare));
+        private void handle(CustomPayloadEvent.Context context) {
+            HunterClient.setHunterEffects(hunter, fog, stare);
         }
     }
 
     public static void sendStareState(ServerPlayer viewer, float intensity, UUID hunterId) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
-            new StareStatePacket(intensity, hunterId));
+        CHANNEL.send(new StareStatePacket(intensity, hunterId), PacketDistributor.PLAYER.with(viewer));
     }
 
-    static void sendChunkEffect(PacketDistributor.PacketTarget target, ResourceLocation dimension,
+    static void sendChunkEffect(PacketDistributor.PacketTarget target, Identifier dimension,
             ChunkPos pos, int rimY, boolean infected, long ageTicks) {
         int age = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, ageTicks));
-        CHANNEL.send(target, new ChunkEffectPacket(dimension, pos, rimY, infected, age));
+        CHANNEL.send(new ChunkEffectPacket(dimension, pos, rimY, infected, age), target);
     }
 
     public static void sendMenuAction(int mode, UUID target) {
-        CHANNEL.sendToServer(new MenuActionPacket(mode, target));
+        CHANNEL.send(new MenuActionPacket(mode, target), PacketDistributor.SERVER.noArg());
     }
 
     public record PlayerOption(UUID id, String name) {
@@ -286,14 +270,9 @@ public final class HunterNetwork {
                 players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points, buffer.readBoolean());
         }
 
-        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
-            NetworkEvent.Context context = contextSupplier.get();
-            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
-                net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> HunterClient.openHunterScreen(
-                    players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points, refresh)
-            ));
-            context.setPacketHandled(true);
+        private void handle(CustomPayloadEvent.Context context) {
+            HunterClient.openHunterScreen(
+                    players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points, refresh);
         }
     }
 
@@ -307,13 +286,8 @@ public final class HunterNetwork {
             return new AuraStatePacket(buffer.readUUID(), buffer.readBoolean());
         }
 
-        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
-            NetworkEvent.Context context = contextSupplier.get();
-            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
-                net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> HunterClient.setAuraEnabled(hunterId, enabled)
-            ));
-            context.setPacketHandled(true);
+        private void handle(CustomPayloadEvent.Context context) {
+            HunterClient.setAuraEnabled(hunterId, enabled);
         }
     }
 
@@ -327,20 +301,15 @@ public final class HunterNetwork {
             return new HunterAppearancePacket(buffer.readUUID(), buffer.readBoolean());
         }
 
-        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
-            NetworkEvent.Context context = contextSupplier.get();
-            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
-                net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> HunterClient.setHunterAppearance(playerId, isHunter)
-            ));
-            context.setPacketHandled(true);
+        private void handle(CustomPayloadEvent.Context context) {
+            HunterClient.setHunterAppearance(playerId, isHunter);
         }
     }
 
-    private record ChunkEffectPacket(ResourceLocation dimension, ChunkPos pos, int rimY,
+    private record ChunkEffectPacket(Identifier dimension, ChunkPos pos, int rimY,
             boolean infected, int ageTicks) {
         private void encode(FriendlyByteBuf buffer) {
-            buffer.writeResourceLocation(dimension);
+            buffer.writeIdentifier(dimension);
             buffer.writeChunkPos(pos);
             buffer.writeInt(rimY);
             buffer.writeBoolean(infected);
@@ -348,14 +317,12 @@ public final class HunterNetwork {
         }
 
         private static ChunkEffectPacket decode(FriendlyByteBuf buffer) {
-            return new ChunkEffectPacket(buffer.readResourceLocation(), buffer.readChunkPos(),
+            return new ChunkEffectPacket(buffer.readIdentifier(), buffer.readChunkPos(),
                 buffer.readInt(), buffer.readBoolean(), buffer.readVarInt());
         }
 
-        private void handle(Supplier<NetworkEvent.Context> context) {
-            context.get().setPacketHandled(true);
-            DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> ChunkCorruptionRenderer.update(dimension, pos, rimY, infected, ageTicks));
+        private void handle(CustomPayloadEvent.Context context) {
+            ChunkCorruptionRenderer.update(dimension, pos, rimY, infected, ageTicks);
         }
     }
 
@@ -368,13 +335,8 @@ public final class HunterNetwork {
             return new FogStatePacket(buffer.readFloat());
         }
 
-        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
-            NetworkEvent.Context context = contextSupplier.get();
-            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
-                net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> HunterClient.setFogIntensity(intensity)
-            ));
-            context.setPacketHandled(true);
+        private void handle(CustomPayloadEvent.Context context) {
+            HunterClient.setFogIntensity(intensity);
         }
     }
 
@@ -393,13 +355,8 @@ public final class HunterNetwork {
             return new StareStatePacket(intensity, hunterId);
         }
 
-        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
-            NetworkEvent.Context context = contextSupplier.get();
-            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
-                net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> HunterClient.setStareState(intensity, hunterId)
-            ));
-            context.setPacketHandled(true);
+        private void handle(CustomPayloadEvent.Context context) {
+            HunterClient.setStareState(intensity, hunterId);
         }
     }
 
@@ -418,17 +375,13 @@ public final class HunterNetwork {
             return new MenuActionPacket(mode, target);
         }
 
-        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
-            NetworkEvent.Context context = contextSupplier.get();
-            context.enqueueWork(() -> {
-                ServerPlayer sender = context.getSender();
-                try {
-                    apply(sender);
-                } finally {
-                    if (sender != null && HunterManager.isHunter(sender.getUUID())) sendMenu(sender, true);
-                }
-            });
-            context.setPacketHandled(true);
+        private void handle(CustomPayloadEvent.Context context) {
+            ServerPlayer sender = context.getSender();
+            try {
+                apply(sender);
+            } finally {
+                if (sender != null && HunterManager.isHunter(sender.getUUID())) sendMenu(sender, true);
+            }
         }
 
         private void apply(ServerPlayer hunter) {
@@ -455,7 +408,7 @@ public final class HunterNetwork {
                 ));
                 hunter.sendSystemMessage(Component.literal("Appearing to everyone"), true);
             } else if (mode == MODE_PLAYER && target != null) {
-                ServerPlayer selected = hunter.server.getPlayerList().getPlayer(target);
+                ServerPlayer selected = hunter.level().getServer().getPlayerList().getPlayer(target);
                 if (selected == null || selected == hunter) {
                     hunter.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                         "That player is no longer available."
@@ -464,13 +417,13 @@ public final class HunterNetwork {
                 }
                 HunterManager.setChosen(hunter, selected.getUUID());
                 hunter.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-                    "You now appear to " + selected.getGameProfile().getName() + " only."
+                    "You now appear to " + selected.getGameProfile().name() + " only."
                 ));
                 hunter.sendSystemMessage(Component.literal(
-                    "Appearing to " + selected.getGameProfile().getName()
+                    "Appearing to " + selected.getGameProfile().name()
                 ), true);
             } else if (mode == MODE_BLIND_NEAREST && target == null) {
-                if (AngerData.get(hunter.server).get() < HunterManager.BLIND_COST) {
+                if (AngerData.get(hunter.level().getServer()).get() < HunterManager.BLIND_COST) {
                     hunter.sendSystemMessage(Component.literal(
                         "Not enough anger points (need " + HunterManager.BLIND_COST + ")."
                     ));
@@ -484,7 +437,7 @@ public final class HunterNetwork {
                     return;
                 }
                 hunter.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-                    "You blinded " + blinded.getGameProfile().getName() + " for 2.5 seconds."
+                    "You blinded " + blinded.getGameProfile().name() + " for 2.5 seconds."
                 ));
             } else if (target == null && timeOfDay(mode) >= 0) {
                 if (HunterManager.setWorldTimeOfDay(hunter, timeOfDay(mode))) {
@@ -498,9 +451,9 @@ public final class HunterNetwork {
                     ));
                 }
             } else if (mode == MODE_BLOOD_CURSE && target != null) {
-                BloodCurse.cast(hunter, hunter.server.getPlayerList().getPlayer(target));
+                BloodCurse.cast(hunter, hunter.level().getServer().getPlayerList().getPlayer(target));
             } else if (mode == MODE_POSSESS && target != null) {
-                ServerPlayer selected = hunter.server.getPlayerList().getPlayer(target);
+                ServerPlayer selected = hunter.level().getServer().getPlayerList().getPlayer(target);
                 if (selected == null) {
                     hunter.sendSystemMessage(Component.literal("That player is no longer available."));
                     return;
@@ -511,7 +464,7 @@ public final class HunterNetwork {
                     return;
                 }
                 hunter.sendSystemMessage(Component.literal(
-                    "You now control " + selected.getGameProfile().getName() + ". /hunter release to leave."));
+                    "You now control " + selected.getGameProfile().name() + ". /hunter release to leave."));
             } else if (mode == MODE_DELETE_CHUNK && target == null) {
                 if (HunterManager.beginChunkDeletion(hunter)) {
                     hunter.sendSystemMessage(Component.literal(
@@ -524,9 +477,9 @@ public final class HunterNetwork {
             } else if (mode == MODE_ZOMBIES && target == null) {
                 HunterZombies.summon(hunter);
             } else if (mode == MODE_RED_BLOCK_HUNT && target != null) {
-                RedBlockHunt.start(hunter, hunter.server.getPlayerList().getPlayer(target));
+                RedBlockHunt.start(hunter, hunter.level().getServer().getPlayerList().getPlayer(target));
             } else if (mode == MODE_LIGHTNING && target != null) {
-                ServerPlayer selected = hunter.server.getPlayerList().getPlayer(target);
+                ServerPlayer selected = hunter.level().getServer().getPlayerList().getPlayer(target);
                 if (selected == null || selected == hunter
                         || !selected.isAlive() || selected.isSpectator()) {
                     hunter.sendSystemMessage(Component.literal("That player is no longer available."));
@@ -534,7 +487,7 @@ public final class HunterNetwork {
                 }
                 if (HunterManager.strikeLightning(hunter, selected)) {
                     hunter.sendSystemMessage(Component.literal(
-                        "Lightning struck " + selected.getGameProfile().getName() + " for "
+                        "Lightning struck " + selected.getGameProfile().name() + " for "
                             + HunterManager.LIGHTNING_COST + " anger points."));
                 } else {
                     hunter.sendSystemMessage(Component.literal(

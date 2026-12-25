@@ -19,7 +19,7 @@ abstract class DownedMovementMixin {
     // Only restrict client movement. Grabs, server teleports, looking around and falling still work.
     @Inject(method = "handleMovePlayer", at = @At("HEAD"), cancellable = true)
     private void hunter$keepDown(ServerboundMovePlayerPacket packet, CallbackInfo ci) {
-        if (!packet.hasPosition() || !player.server.isSameThread() || awaitingPositionFromClient != null
+        if (!packet.hasPosition() || !player.level().getServer().isSameThread() || awaitingPositionFromClient != null
                 || !MadGodLimbs.isDown(player)) return;
         Vec3 pos = player.position();
         if (Math.abs(packet.getX(pos.x) - pos.x) > 1.0E-5

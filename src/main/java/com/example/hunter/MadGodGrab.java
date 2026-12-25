@@ -56,11 +56,11 @@ final class MadGodGrab {
             if (held instanceof LivingEntity victim && MadGodLimbs.isDown(victim)) {
                 held.setOnGround(false);
                 held.setDeltaMovement(0, -0.08D, 0);
-                held.hurtMarked = true;
+                held.syncVelocity = true;
                 return;
             }
             held.setDeltaMovement(player.getLookAngle().scale(FORCE));
-            held.hurtMarked = true;
+            held.syncVelocity = true;
             THROWN.put(held, 100);
             return;
         }
@@ -114,7 +114,7 @@ final class MadGodGrab {
             target.teleportTo(position.x, position.y, position.z);
             target.setDeltaMovement(Vec3.ZERO);
             target.fallDistance = 0;
-            target.hurtMarked = true;
+            target.syncVelocity = true;
         }
         Iterator<Map.Entry<Entity, Integer>> thrownIt = THROWN.entrySet().iterator();
         while (thrownIt.hasNext()) {

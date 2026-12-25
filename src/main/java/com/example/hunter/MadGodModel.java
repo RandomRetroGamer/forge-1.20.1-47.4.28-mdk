@@ -1,7 +1,8 @@
 package com.example.hunter;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.model.geom.ModelLayerLocation;
@@ -13,16 +14,15 @@ import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.geom.builders.MeshDefinition;
 import net.minecraft.client.model.geom.builders.PartDefinition;
 import net.minecraft.core.Direction;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.world.entity.HumanoidArm;
 
 import java.util.EnumSet;
-public class MadGodModel<T extends Entity> extends EntityModel<T> {
-	public static final ModelLayerLocation LAYER_LOCATION = new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath("hunter", "madgod"), "main");
-	public static final ResourceLocation TEXTURE = ResourceLocation.fromNamespaceAndPath("hunter", "textures/entity/madgod.png");
-	private final ModelPart root;
+public class MadGodModel extends EntityModel<LivingEntityRenderState> {
+	public static final ModelLayerLocation LAYER_LOCATION = new ModelLayerLocation(Identifier.fromNamespaceAndPath("hunter", "madgod"), "main");
+	public static final Identifier TEXTURE = Identifier.fromNamespaceAndPath("hunter", "textures/entity/madgod.png");
 	private final ModelPart head;
 	private final ModelPart right_arm;
 	private final ModelPart left_arm;
@@ -30,7 +30,7 @@ public class MadGodModel<T extends Entity> extends EntityModel<T> {
 	private final ModelPart left_leg;
 
 	public MadGodModel(ModelPart root) {
-		this.root = root;
+		super(root);
 		this.head = root.getChild("head");
 		this.right_arm = root.getChild("right_arm");
 		this.left_arm = root.getChild("left_arm");
@@ -119,31 +119,26 @@ public class MadGodModel<T extends Entity> extends EntityModel<T> {
 	}
 
 	@Override
-	public void setupAnim(T entity, float limbSwing, float limbSwingAmount, float ageInTicks, float netHeadYaw, float headPitch) {
-		float walk = limbSwing * 0.6662F;
-		head.yRot = netHeadYaw * Mth.DEG_TO_RAD;
-		head.xRot = headPitch * Mth.DEG_TO_RAD;
+	public void setupAnim(LivingEntityRenderState state) {
+		super.setupAnim(state);
+		float walk = state.walkAnimationPos * 0.6662F;
+		float limbSwingAmount = state.walkAnimationSpeed;
+		head.yRot = state.yRot * Mth.DEG_TO_RAD;
+		head.xRot = state.xRot * Mth.DEG_TO_RAD;
 		right_arm.xRot = Mth.cos(walk) * limbSwingAmount;
 		left_arm.xRot = Mth.cos(walk + Mth.PI) * limbSwingAmount;
 		right_leg.xRot = Mth.cos(walk + Mth.PI) * limbSwingAmount;
 		left_leg.xRot = Mth.cos(walk) * limbSwingAmount;
 	}
 
-	void renderFirstPersonArm(HumanoidArm side, PoseStack poses, VertexConsumer buffer, int light) {
+	void renderFirstPersonArm(HumanoidArm side, PoseStack poses, SubmitNodeCollector collector, int light) {
 		ModelPart arm = side == HumanoidArm.RIGHT ? right_arm : left_arm;
-		PartPose previous = arm.storePose();
 		poses.pushPose();
 		// Fit the longer arm between the vanilla shoulder and hand anchors.
-		poses.translate(arm.x / 16.0F, 2.0F / 16.0F, 0.0F);
+		poses.translate(arm.getInitialPose().x() / 16.0F, 2.0F / 16.0F, 0.0F);
 		poses.scale(1.0F, 12.0F / 19.0F, 1.0F);
 		arm.loadPose(PartPose.ZERO);
-		arm.render(poses, buffer, light, OverlayTexture.NO_OVERLAY);
-		arm.loadPose(previous);
+		collector.submitModelPart(arm, poses, RenderTypes.entityCutout(TEXTURE), light, OverlayTexture.NO_OVERLAY, null);
 		poses.popPose();
-	}
-
-	@Override
-	public void renderToBuffer(PoseStack poseStack, VertexConsumer vertexConsumer, int packedLight, int packedOverlay, float red, float green, float blue, float alpha) {
-		root.render(poseStack, vertexConsumer, packedLight, packedOverlay, red, green, blue, alpha);
 	}
 }

@@ -2,6 +2,7 @@
   "credit": "Made with Blockbench",
   "texture_size": [64, 64],
   "textures": {
+    "particle": "#1",
     "1": "hunter:block/hunter_find_block"
   },
   "elements": [

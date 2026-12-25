@@ -1,46 +1,49 @@
+Mad God - Minecraft Java Edition 26.4 (Forge)
+=============================================
 
-Source installation information for modders
--------------------------------------------
-This code follows the Minecraft Forge installation methodology. It will apply
-some small patches to the vanilla MCP source code, giving you and it access 
-to some of the data and functions you need to build a successful mod.
+Install on the client and the server
+------------------------------------
+Use Java 25, Minecraft 26.4 and Forge 67.0.8. Install these two mods in
+the mods folder of each Forge instance:
 
-Note also that the patches are built against "un-renamed" MCP source code (aka
-SRG Names) - this means that you will not be able to read them directly against
-normal code.
+  - madgod-Alpha-26.4.jar
+  - Simple Voice Chat 2.6.28+26.4 (Forge, not NeoForge or Fabric)
 
-Setup Process:
-==============================
+Forge: https://files.minecraftforge.net/net/minecraftforge/forge/index_26.4.html
+Voice Chat: https://modrinth.com/mod/simple-voice-chat/version/3aljjZiF
 
-Step 1: Open your command-line and browse to the folder where you extracted the zip file.
+Do not load the 1.20.1 mod jar alongside this port. Start with a new world
+or a disposable copy. This branch uses the new saved-data layout and has
+not been tested for importing existing mod data from 1.20.1.
 
-Step 2: You're left with a choice.
-If you prefer to use Eclipse:
-1. Run the following command: `./gradlew genEclipseRuns`
-2. Open Eclipse, Import > Existing Gradle Project > Select Folder 
-   or run `gradlew eclipse` to generate the project.
+Quick check
+-----------
+As an operator, run /hunter add <player>. The hunter can open the menu
+with Z or /hunter menu, and use F to grab or throw. Both keys can be
+rebound in Controls. Use /hunter remove <player> to remove the role.
+For a multiplayer check, compare the chosen viewer with another player:
+verify visibility and voice routing, then test possession and /hunter release.
+Only test destructive world abilities in a disposable world.
 
-If you prefer to use IntelliJ:
-1. Open IDEA, and import project.
-2. Select your build.gradle file and have it import.
-3. Run the following command: `./gradlew genIntellijRuns`
-4. Refresh the Gradle Project in IDEA if required.
+Build and verify
+----------------
+Use the Gradle wrapper with a JDK (25 recommended). The project targets Java
+25 and configures Gradle toolchain provisioning. Run from the project root:
 
-If at any point you are missing libraries in your IDE, or you've run into problems you can 
-run `gradlew --refresh-dependencies` to refresh the local cache. `gradlew clean` to reset everything 
-(this does not affect your code) and then start the process again.
+  .\gradlew.bat clean build
+  .\gradlew.bat -PgameTests runGameTestServer
+  .\gradlew.bat -PgameTests runClient
 
-Mapping Names:
-=============================
-By default, the MDK is configured to use the official mapping names from Mojang for methods and fields 
-in the Minecraft codebase. These names are covered by a specific license. All modders should be aware of this
-license, if you do not agree with it you can change your mapping names to other crowdsourced names in your 
-build.gradle. For the latest license text, refer to the mapping file itself, or the reference copy here:
-https://github.com/MinecraftForge/MCPConfig/blob/master/Mojang.md
+On Linux/macOS use ./gradlew instead of .\gradlew.bat. The first build needs
+network access. The distributable is build/libs/madgod-Alpha-26.4.jar.
 
-Additional Resources: 
-=========================
-Community Documentation: https://docs.minecraftforge.net/en/1.20.1/gettingstarted/
-LexManos' Install Video: https://youtu.be/8VEdtQLuLO0
-Forge Forums: https://forums.minecraftforge.net/
-Forge Discord: https://discord.minecraftforge.net/
+The build tests plugin registration against the matching Voice Chat API.
+The GameTest checks anger and trail persistence, entities, hunter flight,
+visibility and menu packet sending through an embedded player connection.
+The client smoke test checks model baking, entity renderers and limb
+visibility, then exits. Omit -PgameTests for an interactive development run.
+
+Forge 67.0.8 rejects an @OnlyIn annotation in Simple Voice Chat 2.6.28
+in its development loader. Development runs therefore omit Voice Chat.
+The packaged mod requires it on both sides and does not bundle it.
+Live voice routing requires a regular Forge installation with both mods.

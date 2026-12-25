@@ -1,6 +1,6 @@
 {
   "block.hunter.hunt_marker": "Red Hunt Block",
-  "key.categories.hunter": "Mad God",
+  "key.category.hunter.controls": "Mad God",
   "key.hunter.open_menu": "Open Mad God Menu",
   "key.hunter.grab_throw": "Grab / Throw"
 }

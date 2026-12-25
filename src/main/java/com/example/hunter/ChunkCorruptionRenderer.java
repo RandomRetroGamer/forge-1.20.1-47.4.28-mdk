@@ -7,20 +7,19 @@ import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.state.level.LevelRenderState;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.event.level.ChunkEvent;
 import net.minecraftforge.event.level.LevelEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.eventbus.api.listener.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid = "hunter", value = Dist.CLIENT)
@@ -34,21 +33,21 @@ public final class ChunkCorruptionRenderer {
 
     static void sprout(BlockPos pos, Direction face, RandomSource random) {
         if (SPROUTS.size() >= 96 || SPROUTS.containsKey(pos)) return;
-        SPROUTS.put(pos, new Sprout(face, Minecraft.getInstance().gui.getGuiTicks(),
+        SPROUTS.put(pos, new Sprout(face, Minecraft.getInstance().gui.hud.getGuiTicks(),
             (random.nextInt(9) - 4) / 16F, (random.nextInt(9) - 4) / 16F,
             (6 + random.nextInt(7)) / 16F, (random.nextBoolean() ? 1 : -1) * (3 + random.nextInt(5)) / 16F,
             random.nextBoolean()));
     }
 
-    static void update(ResourceLocation dimension, ChunkPos pos, int rimY, boolean infected, int age) {
+    static void update(Identifier dimension, ChunkPos pos, int rimY, boolean infected, int age) {
         Minecraft client = Minecraft.getInstance();
-        if (client.level == null || !client.level.dimension().location().equals(dimension)) return;
+        if (client.level == null || !client.level.dimension().identifier().equals(dimension)) return;
         Effect old = EFFECTS.get(pos);
-        long seed = dimension.hashCode() * 0x632BE59BD9B4E019L ^ pos.x * 341873128712L ^ pos.z * 132897987541L;
+        long seed = dimension.hashCode() * 0x632BE59BD9B4E019L ^ pos.x() * 341873128712L ^ pos.z() * 132897987541L;
         CorruptionPattern pattern = old == null ? new CorruptionPattern(seed) : old.pattern();
         AABB bounds = new AABB(pos.getMinBlockX() - 2, rimY - 26, pos.getMinBlockZ() - 2,
             pos.getMinBlockX() + 18, rimY + 20, pos.getMinBlockZ() + 18);
-        EFFECTS.put(pos, new Effect(pattern, rimY, infected, client.gui.getGuiTicks(), age, bounds));
+        EFFECTS.put(pos, new Effect(pattern, rimY, infected, client.gui.hud.getGuiTicks(), age, bounds));
     }
 
     @SubscribeEvent
@@ -64,36 +63,32 @@ public final class ChunkCorruptionRenderer {
         }
     }
 
-    @SubscribeEvent
-    public static void render(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS
-                || (EFFECTS.isEmpty() && SPROUTS.isEmpty())) return;
+    // Extract immutable draw parameters on the client thread; the render thread never reads the level.
+    public static void extract(LevelRenderState state) {
+        if (EFFECTS.isEmpty() && SPROUTS.isEmpty()) return;
         Minecraft client = Minecraft.getInstance();
-        Vec3 camera = event.getCamera().getPosition();
-        PoseStack poses = event.getPoseStack();
-        var buffers = client.renderBuffers().bufferSource();
-        RenderType type = RenderType.debugFilledBox();
-        VertexConsumer vertices = buffers.getBuffer(type);
-        CorruptionPattern.Boxes boxes = (x, y, z, w, h, d) ->
-            LevelRenderer.addChainedFilledBoxVertices(poses, vertices, x - w / 2, y - h / 2, z - d / 2,
-                x + w / 2, y + h / 2, z + d / 2, 0, 0, 0, 1);
-        int tick = client.gui.getGuiTicks();
+        if (client.level == null) return;
+        Vec3 camera = state.cameraRenderState.pos;
+        float partialTick = state.worldPartialTicks;
+        int tick = client.gui.hud.getGuiTicks();
         for (var entry : EFFECTS.entrySet()) {
             ChunkPos pos = entry.getKey();
             Effect effect = entry.getValue();
             double x = pos.getMiddleBlockX() - camera.x;
             double z = pos.getMiddleBlockZ() - camera.z;
             double distanceSq = x * x + z * z;
-            if (distanceSq > 144 * 144 || !event.getFrustum().isVisible(effect.bounds())) continue;
+            if (distanceSq > 144 * 144 || !state.cameraRenderState.cullFrustum.isVisible(effect.bounds())) continue;
 
             // Stay fully raised until the server finishes, even if clearing takes many ticks.
-            float age = (float) effect.age() + (tick - effect.receivedAt()) + event.getPartialTick();
+            float age = (float) effect.age() + (tick - effect.receivedAt()) + partialTick;
             float charge = effect.infected() ? 1 : age / HunterManager.CHUNK_DELETION_CHARGE_TICKS;
             float reveal = effect.infected() ? age : 0;
-            poses.pushPose();
-            poses.translate(x, effect.rimY() - camera.y, z);
-            effect.pattern().draw(boxes, charge, reveal, (tick & 4095) + event.getPartialTick(), distanceSq < 64 * 64);
-            poses.popPose();
+            state.particlesRenderState.add((collector, view) -> {
+                PoseStack poses = new PoseStack();
+                poses.translate(x, effect.rimY() - camera.y, z);
+                collector.submitCustomGeometry(poses, RenderTypes.debugFilledBox(), (pose, vertices) ->
+                    effect.pattern().draw(boxes(pose, vertices), charge, reveal, (tick & 4095) + partialTick, distanceSq < 64 * 64));
+            });
         }
         // Only animate nearby sampled faces, never scan the thousands of blocks in the walls.
         var iterator = SPROUTS.entrySet().iterator();
@@ -101,20 +96,36 @@ public final class ChunkCorruptionRenderer {
             var entry = iterator.next();
             BlockPos pos = entry.getKey();
             Sprout sprout = entry.getValue();
-            float age = tick - sprout.start() + event.getPartialTick();
+            float age = tick - sprout.start() + partialTick;
             if (age >= RimCorruption.LIFETIME || !client.level.getBlockState(pos).is(HunterMod.CORRUPTED_BLOCK.get())
                     || !client.level.isEmptyBlock(pos.relative(sprout.face()))) {
                 iterator.remove();
                 continue;
             }
-            poses.pushPose();
-            poses.translate(pos.getX() + 0.5 - camera.x, pos.getY() + 0.5 - camera.y, pos.getZ() + 0.5 - camera.z);
-            poses.mulPose(sprout.face().getRotation());
-            poses.translate(sprout.x(), 0.5, sprout.z());
-            if (sprout.turn()) poses.mulPose(Axis.YP.rotationDegrees(90));
-            RimCorruption.sprout(boxes, age, sprout.height(), sprout.reach());
-            poses.popPose();
+            state.particlesRenderState.add((collector, view) -> {
+                PoseStack poses = new PoseStack();
+                poses.translate(pos.getX() + 0.5 - camera.x, pos.getY() + 0.5 - camera.y, pos.getZ() + 0.5 - camera.z);
+                poses.rotateAround(sprout.face().getRotation(), 0, 0, 0);
+                poses.translate(sprout.x(), 0.5, sprout.z());
+                if (sprout.turn()) poses.rotateDegrees(Axis.YP, 90);
+                collector.submitCustomGeometry(poses, RenderTypes.debugFilledBox(), (pose, vertices) ->
+                    RimCorruption.sprout(boxes(pose, vertices), age, sprout.height(), sprout.reach()));
+            });
         }
-        buffers.endBatch(type);
+    }
+
+    // Each bit selects the high X, Y or Z corner. The debug pipeline takes six independent quads.
+    private static final int[] CORNERS = {
+        0, 2, 3, 1, 4, 5, 7, 6, 0, 4, 6, 2, 1, 3, 7, 5, 0, 1, 5, 4, 2, 6, 7, 3
+    };
+
+    private static CorruptionPattern.Boxes boxes(PoseStack.Pose pose, VertexConsumer vertices) {
+        return (x, y, z, w, h, d) -> {
+            for (int corner : CORNERS) {
+                vertices.addVertex(pose, x + ((corner & 1) == 0 ? -w : w) / 2,
+                    y + ((corner & 2) == 0 ? -h : h) / 2,
+                    z + ((corner & 4) == 0 ? -d : d) / 2).setColor(0xFF000000);
+            }
+        };
     }
 }

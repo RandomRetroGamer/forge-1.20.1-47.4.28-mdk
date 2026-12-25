@@ -7,7 +7,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.Command;
+import net.minecraft.commands.arguments.IntegerArgument;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.CommandSourceStack;
@@ -19,15 +20,13 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.Animal;
-import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.server.ServerStoppedEvent;
-import org.joml.Vector3f;
-import net.minecraftforge.common.MinecraftForge;
+import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.registries.DeferredRegister;
@@ -36,31 +35,26 @@ import net.minecraftforge.registries.RegistryObject;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.level.block.Block;
 import net.minecraftforge.event.entity.EntityAttributeCreationEvent;
-import net.minecraftforge.eventbus.api.IEventBus;
 
 @Mod("hunter")
 public class HunterMod {
-    @SubscribeEvent
-    public void onThrownEntityFall(net.minecraftforge.event.entity.living.LivingFallEvent event) {
-        if (MadGodGrab.isThrown(event.getEntity())
-                || MadGodLimbs.isDown(event.getEntity())) {
-            event.setCanceled(true);
-        }
+    public boolean onThrownEntityFall(net.minecraftforge.event.entity.living.LivingFallEvent event) {
+        return MadGodGrab.isThrown(event.getEntity()) || MadGodLimbs.isDown(event.getEntity());
     }
-    private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, "hunter");
+    static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, "hunter");
     static final RegistryObject<Block> HUNT_MARKER = BLOCKS.register("hunt_marker", HuntMarkerBlock::new);
     static final RegistryObject<Block> CORRUPTED_BLOCK = BLOCKS.register("corrupted_block", CorruptedBlock::new);
     private static final DeferredRegister<EntityType<?>> ENTITIES =
         DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, "hunter");
     static final RegistryObject<EntityType<LimbTestPlayer>> TEST_PLAYER = ENTITIES.register("test_player",
         () -> EntityType.Builder.of(LimbTestPlayer::new, MobCategory.MISC)
-            .sized(0.6F, 1.8F).noSave().updateInterval(1).build("hunter:test_player"));
+            .sized(0.6F, 1.8F).noSave().updateInterval(1).build(ENTITIES.key("test_player")));
     public static final RegistryObject<EntityType<HunterDummy>> DUMMY = ENTITIES.register("effect_dummy",
         () -> EntityType.Builder.of(HunterDummy::new, MobCategory.MISC)
-            .sized(0.8F, 2.5F).clientTrackingRange(10).build("hunter:effect_dummy"));
+            .sized(0.8F, 2.5F).clientTrackingRange(10).build(ENTITIES.key("effect_dummy")));
     public static final RegistryObject<EntityType<HunterZombie>> HUNTER_ZOMBIE = ENTITIES.register("hunter_zombie",
         () -> EntityType.Builder.of(HunterZombie::new, MobCategory.MONSTER)
-            .sized(0.6F, 1.95F).clientTrackingRange(10).build("hunter:hunter_zombie"));
+            .sized(0.6F, 1.95F).clientTrackingRange(10).build(ENTITIES.key("hunter_zombie")));
     public static final int FOG_RANGE = 192;
     private static final double FOG_FADE_DISTANCE = 32.0D;
     static final double STARE_RANGE = 30.0D;
@@ -68,7 +62,7 @@ public class HunterMod {
     private static final float STARE_DAMAGE_INTENSITY_BONUS = 8.0F;
     private static final float STARE_FINISHING_DAMAGE = 40.0F;
     private static final DustParticleOptions STARE_PARTICLES =
-        new DustParticleOptions(new Vector3f(1.0F, 0.0F, 0.0F), 1.0F);
+        new DustParticleOptions(0xFF0000, 1.0F);
     private final Map<UUID, StareProgress> stareProgress = new HashMap<>();
     private final Map<UUID, Integer> stareTests = new HashMap<>();
     private final Map<UUID, Integer> fogTests = new HashMap<>();
@@ -77,25 +71,32 @@ public class HunterMod {
     private int infectionTestTicksRemaining;
     private final Map<UUID, UUID> lastStareHunter = new HashMap<>();
     public HunterMod(FMLJavaModLoadingContext context) {
-        IEventBus modBus = context.getModEventBus();
+        var modBus = context.getModBusGroup();
         ENTITIES.register(modBus);
         BLOCKS.register(modBus);
-        modBus.addListener(this::registerAttributes);
-        MinecraftForge.EVENT_BUS.register(this);
+        EntityAttributeCreationEvent.BUS.addListener(this::registerAttributes);
+        net.minecraftforge.event.entity.living.LivingFallEvent.BUS.addListener(this::onThrownEntityFall);
+        RegisterCommandsEvent.BUS.addListener(this::onCommands);
+        net.minecraftforge.event.level.ChunkWatchEvent.Watch.BUS.addListener(this::onWatchChunk);
+        PlayerEvent.PlayerLoggedInEvent.BUS.addListener(this::onLogin);
+        TickEvent.ServerTickEvent.Post.BUS.addListener(this::onAuraFogTick);
+        TickEvent.ServerTickEvent.Post.BUS.addListener(this::onServerTick);
+        PlayerEvent.Clone.BUS.addListener(this::onClone);
+        ServerStoppedEvent.BUS.addListener(this::onServerStopped);
+        PlayerEvent.PlayerLoggedOutEvent.BUS.addListener(net.minecraftforge.eventbus.api.listener.Priority.LOWEST, this::onLogout);
         HunterNetwork.register();
     }
 
     private void registerAttributes(EntityAttributeCreationEvent event) {
         event.put(TEST_PLAYER.get(), LimbTestPlayer.createMobAttributes().build());
         event.put(DUMMY.get(), Villager.createAttributes().build());
-        event.put(HUNTER_ZOMBIE.get(), net.minecraft.world.entity.monster.Zombie.createAttributes().build());
+        event.put(HUNTER_ZOMBIE.get(), net.minecraft.world.entity.monster.zombie.Zombie.createAttributes().build());
     }
 
-    @SubscribeEvent
     public void onCommands(RegisterCommandsEvent e) {
         e.getDispatcher().register(
             Commands.literal("hunter")
-                .then(Commands.literal("grab").requires(s -> s.hasPermission(2))
+                .then(Commands.literal("grab").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
                     .executes(c -> {
                         c.getSource().sendSuccess(() -> Component.literal(
                             "Grab / Throw is " + (MadGodGrab.isEnabled() ? "enabled." : "disabled.")), false);
@@ -103,13 +104,13 @@ public class HunterMod {
                     })
                     .then(Commands.literal("on").executes(c -> setGrabEnabled(c.getSource(), true)))
                     .then(Commands.literal("off").executes(c -> setGrabEnabled(c.getSource(), false))))
-                .then(Commands.literal("add").requires(s -> s.hasPermission(2))
+                .then(Commands.literal("add").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
                     .then(Commands.argument("player", EntityArgument.player()).executes(c -> {
                         HunterManager.addHunter(EntityArgument.getPlayer(c, "player"));
                         c.getSource().sendSuccess(() -> Component.literal("Hunter added"), true);
                         return 1;
                     })))
-                .then(Commands.literal("remove").requires(s -> s.hasPermission(2))
+                .then(Commands.literal("remove").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
                     .then(Commands.argument("player", EntityArgument.player()).executes(c -> {
                         ServerPlayer p = EntityArgument.getPlayer(c, "player");
                         HunterManager.removeHunter(p);
@@ -128,7 +129,7 @@ public class HunterMod {
                     return 1;
                 }))
                 .then(Commands.literal("test")
-                    .then(Commands.literal("curseblood").requires(s -> s.hasPermission(2))
+                    .then(Commands.literal("curseblood").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
                         .then(Commands.argument("target", EntityArgument.player()).executes(c ->
                             BloodCurse.startTest(c.getSource().getPlayerOrException(),
                                 EntityArgument.getPlayer(c, "target")) ? 1 : 0)))
@@ -177,23 +178,21 @@ public class HunterMod {
                             "Aura fog preview started for 6 seconds. It will not change your aura setting."));
                         return 1;
                     }))
-                    .then(Commands.literal("player").requires(s -> s.hasPermission(2)
-                        || (s.getEntity() instanceof ServerPlayer p && HunterManager.isHunter(p.getUUID())))
-                        .executes(c -> LimbTestPlayer.spawn(c.getSource()))
-                        .then(Commands.literal("remove").executes(c -> LimbTestPlayer.removeNearby(c.getSource()))))
-                    .then(Commands.literal("dummy").requires(s -> s.hasPermission(2)
-                        || (s.getEntity() instanceof ServerPlayer p && HunterManager.isHunter(p.getUUID())))
-                        .executes(c -> spawnEffectTestNpc(c.getSource()))
+                    .then(Commands.literal("player")
+                        .executes(hunterOrOperator(c -> LimbTestPlayer.spawn(c.getSource())))
+                        .then(Commands.literal("remove").executes(hunterOrOperator(c -> LimbTestPlayer.removeNearby(c.getSource())))))
+                    .then(Commands.literal("dummy")
+                        .executes(hunterOrOperator(c -> spawnEffectTestNpc(c.getSource())))
                         .then(Commands.literal("remove")
-                            .executes(c -> removeEffectTestNpcs(c.getSource())))))
+                            .executes(hunterOrOperator(c -> removeEffectTestNpcs(c.getSource()))))))
                 .then(Commands.literal("points")
                     .executes(c -> showAngerPoints(c.getSource()))
                     .then(Commands.literal("get").executes(c -> showAngerPoints(c.getSource())))
                     .then(Commands.literal("add")
-                        .requires(s -> s.hasPermission(2))
-                        .then(Commands.argument("amount", IntegerArgumentType.integer(1))
+                        .requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
+                        .then(Commands.argument("amount", IntegerArgument.integer(1))
                             .executes(c -> {
-                                int amount = IntegerArgumentType.getInteger(c, "amount");
+                                int amount = IntegerArgument.getInteger(c, "amount");
                                 AngerData.get(c.getSource().getServer()).add(amount);
                                 c.getSource().sendSuccess(
                                     () -> Component.literal("Added " + amount + " anger points."),
@@ -202,6 +201,20 @@ public class HunterMod {
                                 return 1;
                             }))))
         );
+    }
+
+    // CommandBox only accepts vanilla permission checks in requires(). Hunter status
+    // is dynamic, so check both conditions when executing each protected action.
+    private static Command<CommandSourceStack> hunterOrOperator(Command<CommandSourceStack> action) {
+        return context -> {
+            var source = context.getSource();
+            if (Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS).test(source)
+                    || (source.getEntity() instanceof ServerPlayer player && HunterManager.isHunter(player.getUUID()))) {
+                return action.run(context);
+            }
+            source.sendFailure(Component.literal("Only hunters or operators can use this test."));
+            return 0;
+        };
     }
 
     private static int showAngerPoints(CommandSourceStack source) {
@@ -217,13 +230,11 @@ public class HunterMod {
         return 1;
     }
 
-    @SubscribeEvent
     public void onWatchChunk(net.minecraftforge.event.level.ChunkWatchEvent.Watch event) {
         AngerData.get(event.getLevel().getServer()).syncChunkEffect(
             event.getLevel(), event.getPos(), event.getPlayer());
     }
 
-    @SubscribeEvent
     public void onLogin(PlayerEvent.PlayerLoggedInEvent e) {
         if (e.getEntity() instanceof ServerPlayer player) {
             HunterManager.restoreHunter(player);
@@ -232,33 +243,31 @@ public class HunterMod {
             if (HunterManager.isHunter(player.getUUID())) {
                 HunterNetwork.broadcastHunterAppearance(player.getUUID(), true);
                 player.sendSystemMessage(Component.literal(
-                    "The world's anger: " + AngerData.get(player.server).get() + " points."
+                    "The world's anger: " + AngerData.get(player.level().getServer()).get() + " points."
                 ));
             }
         }
     }
 
-    @SubscribeEvent
-    public void onAuraFogTick(TickEvent.ServerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) return;
-        MadGodGrab.tick(event.getServer());
-        AngerData anger = AngerData.get(event.getServer());
-        anger.tickDeletions(event.getServer());
+    public void onAuraFogTick(TickEvent.ServerTickEvent.Post event) {
+        MadGodGrab.tick(event.server());
+        AngerData anger = AngerData.get(event.server());
+        anger.tickDeletions(event.server());
         if (infectionTestTicksRemaining > 0) {
             infectionTestTicksRemaining--;
             if (infectionTestTicksRemaining % 20 == 0) {
                 anger.addPlayerPoints(10);
                 if (infectionTestTicksRemaining == 0) {
-                    event.getServer().getPlayerList().broadcastSystemMessage(
+                    event.server().getPlayerList().broadcastSystemMessage(
                         Component.literal("Infection test complete: 300 anger awarded."), false);
                 }
             }
         }
-        anger.tickInfections(event.getServer());
-        if (event.getServer().getTickCount() % 5 != 0) {
+        anger.tickInfections(event.server());
+        if (event.server().getTickCount() % 5 != 0) {
             return;
         }
-        List<ServerPlayer> onlinePlayers = event.getServer().getPlayerList().getPlayers();
+        List<ServerPlayer> onlinePlayers = event.server().getPlayerList().getPlayers();
         List<Entity> fogSources = new ArrayList<>();
         List<LivingEntity> stareSources = new ArrayList<>();
         for (ServerPlayer player : onlinePlayers) {
@@ -272,7 +281,7 @@ public class HunterMod {
             }
         }
 
-        if (event.getServer().getTickCount() % 20 == 0) {
+        if (event.server().getTickCount() % 20 == 0) {
             for (Entity source : fogSources) {
                 burnAnimalsInFog(source);
             }
@@ -281,7 +290,7 @@ public class HunterMod {
         for (ServerPlayer viewer : onlinePlayers) {
             float strongestAura = 0.0F;
             for (Entity hunter : fogSources) {
-                if (hunter == viewer || hunter.level() != viewer.serverLevel()) {
+                if (hunter == viewer || hunter.level() != viewer.level()) {
                     continue;
                 }
                 double distanceSq = viewer.distanceToSqr(hunter);
@@ -312,7 +321,7 @@ public class HunterMod {
                 source.getBoundingBox().inflate(FOG_RANGE),
                 target -> target.isAlive() && !target.fireImmune()
                     && target.distanceToSqr(source) < FOG_RANGE * FOG_RANGE)) {
-            animal.setSecondsOnFire(2);
+            animal.igniteForSeconds(2);
         }
     }
 
@@ -323,23 +332,23 @@ public class HunterMod {
 
     private static int spawnEffectTestNpc(CommandSourceStack source) throws CommandSyntaxException {
         ServerPlayer player = source.getPlayerOrException();
-        HunterDummy npc = DUMMY.get().create(player.serverLevel());
+        HunterDummy npc = DUMMY.get().create(player.level(), net.minecraft.world.entity.EntitySpawnReason.EVENT);
         if (npc == null) {
             source.sendFailure(Component.literal("Could not create the hunter effect test NPC."));
             return 0;
         }
 
         Vec3 look = player.getLookAngle();
-        npc.moveTo(player.getX() + look.x * 3.0D, player.getY(),
+        npc.snapTo(player.getX() + look.x * 3.0D, player.getY(),
             player.getZ() + look.z * 3.0D, player.getYRot() + 180.0F, 0.0F);
         npc.setNoAi(true);
         npc.setNoGravity(true);
-        npc.setInvulnerable(true);
+        npc.setPermanentlyInvulnerable(true);
         npc.setPersistenceRequired();
         npc.setCustomName(Component.literal("Hunter Effect Test NPC"));
         npc.setCustomNameVisible(true);
         HunterManager.configureEffectTestNpc(npc);
-        if (!player.serverLevel().addFreshEntity(npc)) {
+        if (!player.level().addFreshEntity(npc)) {
             source.sendFailure(Component.literal("Could not spawn the hunter effect test NPC."));
             return 0;
         }
@@ -353,7 +362,7 @@ public class HunterMod {
 
     private static int removeEffectTestNpcs(CommandSourceStack source) throws CommandSyntaxException {
         ServerPlayer player = source.getPlayerOrException();
-        List<HunterDummy> npcs = player.serverLevel().getEntitiesOfClass(
+        List<HunterDummy> npcs = player.level().getEntitiesOfClass(
             HunterDummy.class, player.getBoundingBox().inflate(64.0D),
             HunterManager::isEffectTestNpc);
         npcs.forEach(Entity::discard);
@@ -404,7 +413,7 @@ public class HunterMod {
         sendStareStateIfChanged(viewer, intensity, null);
         Vec3 eye = viewer.getEyePosition();
         Vec3 look = viewer.getViewVector(1.0F);
-        viewer.serverLevel().sendParticles(viewer, STARE_PARTICLES, false,
+        viewer.level().sendParticles(viewer, STARE_PARTICLES, false, false,
             eye.x + look.x * 0.35D, eye.y - 0.15D, eye.z + look.z * 0.35D,
             4, 0.12D, 0.25D, 0.12D, 0.02D);
     }
@@ -413,7 +422,7 @@ public class HunterMod {
         Entity staredHunter = null;
         double closestDistanceSq = Double.MAX_VALUE;
         for (LivingEntity hunter : stareHunters) {
-            if (hunter == viewer || hunter.level() != viewer.serverLevel() || MadGodGrab.isHolding(hunter, viewer)) {
+            if (hunter == viewer || hunter.level() != viewer.level() || MadGodGrab.isHolding(hunter, viewer)) {
                 continue;
             }
             double distanceSq = viewer.distanceToSqr(hunter);
@@ -448,7 +457,7 @@ public class HunterMod {
             }
             Vec3 eye = viewer.getEyePosition();
             Vec3 look = viewer.getViewVector(1.0F);
-            viewer.serverLevel().sendParticles(viewer, STARE_PARTICLES, false,
+            viewer.level().sendParticles(viewer, STARE_PARTICLES, false, false,
                 eye.x + look.x * 0.35D, eye.y - 0.15D, eye.z + look.z * 0.35D,
                 4, 0.12D, 0.25D, 0.12D, 0.02D);
         }
@@ -467,19 +476,17 @@ public class HunterMod {
         }
     }
 
-    @SubscribeEvent
-    public void onServerTick(TickEvent.ServerTickEvent e) {
-        if (e.phase != TickEvent.Phase.END || e.getServer().getTickCount() % 20 != 0) {
+    public void onServerTick(TickEvent.ServerTickEvent.Post e) {
+        if (e.server().getTickCount() % 20 != 0) {
             return;
         }
-        for (ServerPlayer player : e.getServer().getPlayerList().getPlayers()) {
+        for (ServerPlayer player : e.server().getPlayerList().getPlayers()) {
             if (HunterManager.isHunter(player.getUUID())) {
                 HunterManager.sendVisibilityStatus(player);
             }
         }
     }
 
-    @SubscribeEvent
     public void onClone(PlayerEvent.Clone e) {
         if (e.getOriginal() instanceof ServerPlayer original
                 && e.getEntity() instanceof ServerPlayer clone) {
@@ -491,7 +498,6 @@ public class HunterMod {
         }
     }
 
-    @SubscribeEvent
     public void onServerStopped(ServerStoppedEvent event) {
         HunterManager.resetSession();
         MadGodGrab.resetSession();
@@ -507,7 +513,6 @@ public class HunterMod {
     }
 
     // If the chosen player leaves, go back to invisible/silent
-    @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
     public void onLogout(PlayerEvent.PlayerLoggedOutEvent e) {
         if (!(e.getEntity() instanceof ServerPlayer player)) return;
         UUID leaving = e.getEntity().getUUID();
@@ -520,7 +525,7 @@ public class HunterMod {
         lastStareIntensity.remove(leaving);
         lastStareHunter.remove(leaving);
         for (UUID h : HunterManager.huntersChoosing(leaving)) {
-            ServerPlayer hp = player.server.getPlayerList().getPlayer(h);
+            ServerPlayer hp = player.level().getServer().getPlayerList().getPlayer(h);
             if (hp != null) HunterManager.setChosen(hp, null);
         }
     }

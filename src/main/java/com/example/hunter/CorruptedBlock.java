@@ -9,7 +9,7 @@ import net.minecraft.world.level.block.state.BlockState;
 
 final class CorruptedBlock extends HalfTransparentBlock {
     CorruptedBlock() {
-        super(Properties.of().strength(1.8F, 6.0F).noOcclusion());
+        super(Properties.of().setId(HunterMod.BLOCKS.key("corrupted_block")).strength(1.8F, 6.0F).noOcclusion());
     }
 
     @Override

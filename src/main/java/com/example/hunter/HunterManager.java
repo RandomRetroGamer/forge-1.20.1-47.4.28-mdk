@@ -19,7 +19,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.network.chat.Component;
@@ -69,7 +69,7 @@ public class HunterManager {
         player.getPersistentData().remove(HUNTER_DATA_KEY);
         HunterAuraEvents.clearTrail(player);
         if (player.getPersistentData().contains(PREVIOUS_MAYFLY_KEY)) {
-            boolean previouslyCouldFly = player.getPersistentData().getBoolean(PREVIOUS_MAYFLY_KEY);
+            boolean previouslyCouldFly = player.getPersistentData().getBooleanOr(PREVIOUS_MAYFLY_KEY, false);
             player.getAbilities().mayfly = previouslyCouldFly;
             if (!previouslyCouldFly) {
                 player.getAbilities().flying = false;
@@ -83,7 +83,7 @@ public class HunterManager {
     }
     public static void restoreHunter(ServerPlayer player) {
         UUID id = player.getUUID();
-        if (player.getPersistentData().getBoolean(HUNTER_DATA_KEY)) {
+        if (player.getPersistentData().getBooleanOr(HUNTER_DATA_KEY, false)) {
             HUNTERS.add(id);
             enableHunterFlight(player);
             HunterAuraEvents.clearTrail(player);
@@ -94,20 +94,20 @@ public class HunterManager {
     }
     public static void copyHunterStatus(Player original, Player clone) {
         if (original.getPersistentData().contains(NEXT_CRACK_KEY)) {
-            clone.getPersistentData().putLong(NEXT_CRACK_KEY, original.getPersistentData().getLong(NEXT_CRACK_KEY));
+            clone.getPersistentData().putLong(NEXT_CRACK_KEY, original.getPersistentData().getLongOr(NEXT_CRACK_KEY, 0L));
         }
-        if (original.getPersistentData().getBoolean(HUNTER_DATA_KEY)) {
+        if (original.getPersistentData().getBooleanOr(HUNTER_DATA_KEY, false)) {
             clone.getPersistentData().putBoolean(HUNTER_DATA_KEY, true);
             if (original.getPersistentData().contains(PREVIOUS_MAYFLY_KEY)) {
                 clone.getPersistentData().putBoolean(
                     PREVIOUS_MAYFLY_KEY,
-                    original.getPersistentData().getBoolean(PREVIOUS_MAYFLY_KEY)
+                    original.getPersistentData().getBooleanOr(PREVIOUS_MAYFLY_KEY, false)
                 );
             }
-            if (original.getPersistentData().getBoolean(AURA_ENABLED_KEY)) {
+            if (original.getPersistentData().getBooleanOr(AURA_ENABLED_KEY, false)) {
                 clone.getPersistentData().putBoolean(AURA_ENABLED_KEY, true);
             }
-            if (original.getPersistentData().getBoolean(STARE_AURA_ENABLED_KEY)) {
+            if (original.getPersistentData().getBooleanOr(STARE_AURA_ENABLED_KEY, false)) {
                 clone.getPersistentData().putBoolean(STARE_AURA_ENABLED_KEY, true);
             }
             HUNTERS.add(clone.getUUID());
@@ -120,7 +120,7 @@ public class HunterManager {
     public static boolean appearsToEveryone(UUID hunter) { return VISIBLE_TO_EVERYONE.contains(hunter); }
 
     public static boolean isEffectTestNpc(Entity entity) {
-        return entity.getPersistentData().getBoolean(EFFECT_TEST_NPC_KEY);
+        return entity.getPersistentData().getBooleanOr(EFFECT_TEST_NPC_KEY, false);
     }
 
     public static boolean isEffectSource(Entity entity) {
@@ -135,7 +135,7 @@ public class HunterManager {
     }
 
     public static boolean isAuraEnabled(Entity hunter) {
-        return hunter.getPersistentData().getBoolean(AURA_ENABLED_KEY);
+        return hunter.getPersistentData().getBooleanOr(AURA_ENABLED_KEY, false);
     }
 
     public static void setAuraEnabled(ServerPlayer hunter, boolean enabled) {
@@ -144,7 +144,7 @@ public class HunterManager {
     }
 
     public static boolean isStareAuraEnabled(Entity hunter) {
-        return hunter.getPersistentData().getBoolean(STARE_AURA_ENABLED_KEY);
+        return hunter.getPersistentData().getBooleanOr(STARE_AURA_ENABLED_KEY, false);
     }
 
     public static void setStareAuraEnabled(ServerPlayer hunter, boolean enabled) {
@@ -161,10 +161,10 @@ public class HunterManager {
             hunter.sendSystemMessage(Component.literal("Invisible to everyone"), true);
             return;
         }
-        ServerPlayer target = hunter.server.getPlayerList().getPlayer(targetId);
+        ServerPlayer target = hunter.level().getServer().getPlayerList().getPlayer(targetId);
         if (target != null) {
             hunter.sendSystemMessage(Component.literal(
-                "Appearing to " + target.getGameProfile().getName()
+                "Appearing to " + target.getGameProfile().name()
             ), true);
         }
     }
@@ -200,9 +200,9 @@ public class HunterManager {
     }
 
     private static void startAppearanceCracks(ServerPlayer hunter) {
-        long now = hunter.server.overworld().getGameTime();
-        if (now < hunter.getPersistentData().getLong(NEXT_CRACK_KEY)) return;
-        ServerLevel level = hunter.serverLevel();
+        long now = hunter.level().getServer().overworld().getGameTime();
+        if (now < hunter.getPersistentData().getLongOr(NEXT_CRACK_KEY, 0L)) return;
+        ServerLevel level = hunter.level();
         if (HunterTrailData.get(level).startCracks(level, hunter.blockPosition())) {
             hunter.getPersistentData().putLong(NEXT_CRACK_KEY, now + CRACK_COOLDOWN_TICKS);
         }
@@ -219,29 +219,29 @@ public class HunterManager {
             return false;
         }
 
-        AngerData anger = AngerData.get(hunter.server);
+        AngerData anger = AngerData.get(hunter.level().getServer());
         if (!anger.trySpend(LIGHTNING_COST)) {
             return false;
         }
 
-        LightningBolt lightning = EntityType.LIGHTNING_BOLT.create(target.serverLevel());
+        LightningBolt lightning = EntityTypes.LIGHTNING_BOLT.create(target.level(), net.minecraft.world.entity.EntitySpawnReason.EVENT);
         if (lightning == null) {
             anger.add(LIGHTNING_COST);
             return false;
         }
-        lightning.moveTo(target.getX(), target.getY(), target.getZ());
+        lightning.snapTo(target.getX(), target.getY(), target.getZ());
         lightning.setCause(hunter);
-        target.serverLevel().addFreshEntity(lightning);
+        target.level().addFreshEntity(lightning);
         return true;
     }
 
     /** Capture the rim before clearing it, even when the hunter is flying. */
     public static boolean beginChunkDeletion(ServerPlayer hunter) {
-        ServerLevel level = hunter.serverLevel();
+        ServerLevel level = hunter.level();
         int ground = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
             hunter.getBlockX(), hunter.getBlockZ());
-        int rimY = ground <= level.getMinBuildHeight() ? hunter.getBlockY() : Math.min(ground, hunter.getBlockY());
-        return AngerData.get(hunter.server).queueDeletion(level, hunter.chunkPosition(), rimY);
+        int rimY = ground <= level.getMinY() ? hunter.getBlockY() : Math.min(ground, hunter.getBlockY());
+        return AngerData.get(hunter.level().getServer()).queueDeletion(level, hunter.chunkPosition(), rimY);
     }
 
     /** Work downwards so falling blocks don't repeatedly land in the next batch. */
@@ -249,8 +249,8 @@ public class HunterManager {
         ChunkPos chunkPos = chunk.getPos();
         int minX = chunkPos.getMinBlockX();
         int minZ = chunkPos.getMinBlockZ();
-        int minY = level.getMinBuildHeight();
-        int maxY = level.getMaxBuildHeight();
+        int minY = level.getMinY();
+        int maxY = level.getMaxY() + 1;
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
 
         int y = Math.min(nextY, maxY - 1);
@@ -280,7 +280,7 @@ public class HunterManager {
                 entity -> !(entity instanceof Player) && entity.chunkPosition().equals(chunkPos))) {
             entity.discard();
         }
-        chunk.setUnsaved(true);
+        chunk.markUnsaved();
         return y;
     }
 
@@ -289,19 +289,21 @@ public class HunterManager {
             throw new IllegalArgumentException("Time of day must be between 0 and 23999.");
         }
 
-        AngerData anger = AngerData.get(hunter.server);
+        AngerData anger = AngerData.get(hunter.level().getServer());
         if (!anger.trySpend(SET_TIME_COST)) {
             return false;
         }
 
-        long currentDayTime = hunter.server.overworld().getDayTime();
+        var server = hunter.level().getServer();
+        var clock = server.overworld().dimensionType().defaultClock().orElseThrow();
+        long currentDayTime = server.clockManager().getInstance(clock).totalTicks();
         long currentDayStart = currentDayTime - Math.floorMod(currentDayTime, 24_000L);
-        hunter.server.overworld().setDayTime(currentDayStart + timeOfDay);
+        server.clockManager().setTotalTicks(clock, currentDayStart + timeOfDay);
         return true;
     }
 
     public static ServerPlayer blindNearestPlayer(ServerPlayer hunter) {
-        ServerPlayer target = hunter.serverLevel().players().stream()
+        ServerPlayer target = hunter.level().players().stream()
             .filter(p -> p != hunter)
             .filter(p -> p.distanceToSqr(hunter) <= 25.0)
             .min(Comparator.comparingDouble(p -> p.distanceToSqr(hunter)))
@@ -310,7 +312,7 @@ public class HunterManager {
             return null;
         }
 
-        AngerData anger = AngerData.get(hunter.server);
+        AngerData anger = AngerData.get(hunter.level().getServer());
         if (!anger.trySpend(BLIND_COST)) {
             return null;
         }
@@ -338,7 +340,7 @@ public class HunterManager {
 
     static void retrack(ServerPlayer hunter) {
         // Re-evaluate this player's viewers without tearing down everything they track.
-        ServerLevel level = hunter.serverLevel();
+        ServerLevel level = hunter.level();
         ChunkMapAccessor map = (ChunkMapAccessor) level.getChunkSource().chunkMap;
         Object tracker = map.hunter$getEntityMap().get(hunter.getId());
         if (tracker instanceof TrackedEntityInvoker tracked) {

@@ -18,7 +18,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.eventbus.api.listener.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid = "hunter")
@@ -51,7 +51,7 @@ public final class RedBlockHunt {
             hunter.sendSystemMessage(Component.literal("That player already has a Red Block Hunt."));
             return false;
         }
-        ServerLevel level = target.serverLevel();
+        ServerLevel level = target.level();
         BlockPos marker = findMarker(target);
         if (marker == null || !level.setBlockAndUpdate(marker, HunterMod.HUNT_MARKER.get().defaultBlockState())) {
             hunter.sendSystemMessage(Component.literal("No suitable spot near that player. No hunt started."));
@@ -70,7 +70,7 @@ public final class RedBlockHunt {
 
     // Follow walkable ground toward random offsets rather than picking a cave or rooftop through a wall.
     private static BlockPos findMarker(ServerPlayer target) {
-        ServerLevel level = target.serverLevel();
+        ServerLevel level = target.level();
         BlockPos origin = target.blockPosition();
         RandomSource random = target.getRandom();
         BlockPos fallback = null;
@@ -125,24 +125,25 @@ public final class RedBlockHunt {
     }
 
     @SubscribeEvent
-    public static void rightClick(PlayerInteractEvent.RightClickBlock event) {
-        if (handleClick(event)) {
+    public static boolean rightClick(PlayerInteractEvent.RightClickBlock event) {
+        if (handleClick(event.getEntity(), event.getPos())) {
             event.setCancellationResult(InteractionResult.SUCCESS);
-            event.setCanceled(true);
+            return true;
         }
+        return false;
     }
 
     @SubscribeEvent
-    public static void leftClick(PlayerInteractEvent.LeftClickBlock event) {
-        if (handleClick(event)) event.setCanceled(true);
+    public static boolean leftClick(PlayerInteractEvent.LeftClickBlock event) {
+        return handleClick(event.getEntity(), event.getPos());
     }
 
-    private static boolean handleClick(PlayerInteractEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)
-                || !player.level().getBlockState(event.getPos()).is(HunterMod.HUNT_MARKER.get())) return false;
+    private static boolean handleClick(net.minecraft.world.entity.player.Player actor, BlockPos pos) {
+        if (!(actor instanceof ServerPlayer player)
+                || !player.level().getBlockState(pos).is(HunterMod.HUNT_MARKER.get())) return false;
         Hunt hunt = ACTIVE.get(player.getUUID());
-        if (hunt != null && hunt.level == player.level() && hunt.marker.equals(event.getPos())
-                && !player.isSpectator() && player.isAlive() && player.canReach(hunt.marker, 0)) {
+        if (hunt != null && hunt.level == player.level() && hunt.marker.equals(pos)
+                && !player.isSpectator() && player.isAlive() && player.isWithinBlockInteractionRange(hunt.marker, 0)) {
             ACTIVE.remove(hunt.target);
             finish(hunt, hunt.level.getGameTime() >= hunt.deadline ? Outcome.TIMEOUT : Outcome.FOUND);
         }
@@ -150,16 +151,15 @@ public final class RedBlockHunt {
     }
 
     @SubscribeEvent
-    public static void tick(TickEvent.ServerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) return;
-        MinecraftServer server = event.getServer();
+    public static void tick(TickEvent.ServerTickEvent.Post event) {
+        MinecraftServer server = event.server();
         Iterator<Hunt> hunts = ACTIVE.values().iterator();
         while (hunts.hasNext()) {
             Hunt hunt = hunts.next();
             ServerPlayer target = server.getPlayerList().getPlayer(hunt.target);
             long remaining = hunt.deadline - hunt.level.getGameTime();
             Outcome outcome;
-            if (target == null || target.serverLevel() != hunt.level || !target.isAlive() || target.isSpectator()
+            if (target == null || target.level() != hunt.level || !target.isAlive() || target.isSpectator()
                     || server.getPlayerList().getPlayer(hunt.hunter) == null || !HunterManager.isHunter(hunt.hunter)
                     || (isLoaded(hunt.level, hunt.marker)
                         && !hunt.level.getBlockState(hunt.marker).is(HunterMod.HUNT_MARKER.get()))) {

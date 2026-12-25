@@ -2,18 +2,22 @@ package com.example.hunter;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.commands.Commands;
-import com.mojang.blaze3d.systems.RenderSystem;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.client.core.registries.ClientRegistries;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.world.entity.player.Input;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -21,25 +25,24 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.Vec3;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.event.MovementInputUpdateEvent;
 import net.minecraftforge.client.event.ModelEvent;
 import net.minecraftforge.client.event.ViewportEvent;
-import net.minecraftforge.client.event.RenderGuiEvent;
+import net.minecraftforge.client.event.AddGuiOverlayLayersEvent;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.event.RenderArmEvent;
 import net.minecraftforge.client.event.RenderHandEvent;
-import net.minecraftforge.client.event.RenderPlayerEvent;
+import net.minecraftforge.client.event.RenderAvatarEvent;
 import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.eventbus.api.listener.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import com.mojang.math.Axis;
-import org.lwjgl.glfw.GLFW;
+import net.minecraftforge.registries.RegisterEvent;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -63,7 +66,7 @@ public final class HunterClient {
         if (lost >= 3) model.leftLeg.visible = false;
         if (lost >= 4) model.rightLeg.visible = false;
         if (lost >= 5) model.head.visible = model.hat.visible = false;
-        if (model instanceof PlayerModel<?> skin) {
+        if (model instanceof PlayerModel skin) {
             if (lost >= 1) skin.leftSleeve.visible = false;
             if (lost >= 2) skin.rightSleeve.visible = false;
             if (lost >= 3) skin.leftPants.visible = false;
@@ -75,15 +78,17 @@ public final class HunterClient {
     private static final float FOG_NEAR_DISTANCE = 12.0F;
     private static final float FOG_FAR_DISTANCE = 60.0F;
     private static final float FOG_FAR_DISTANCE_REDUCTION = 15.0F;
+    private static final KeyMapping.Category CATEGORY =
+        KeyMapping.Category.register(Identifier.fromNamespaceAndPath("hunter", "controls"));
     private static final KeyMapping OPEN_MENU =
-        new KeyMapping("key.hunter.open_menu", GLFW.GLFW_KEY_Z, "key.categories.hunter");
+        new KeyMapping("key.hunter.open_menu", 'Z', CATEGORY);
     private static final KeyMapping GRAB_THROW =
-        new KeyMapping("key.hunter.grab_throw", GLFW.GLFW_KEY_F, "key.categories.hunter");
+        new KeyMapping("key.hunter.grab_throw", 'F', CATEGORY);
     private static boolean menuKeyLatched;
     private static float fogIntensity;
     private static float fogTargetIntensity;
     private static final SoundEvent FOG_SOUND = SoundEvent.createVariableRangeEvent(
-        ResourceLocation.fromNamespaceAndPath("hunter", "cursed_fog"));
+        Identifier.fromNamespaceAndPath("hunter", "cursed_fog"));
     private static SimpleSoundInstance fogMusic;
     private static float previousFogIntensity;
     private static float stareIntensity;
@@ -114,21 +119,21 @@ public final class HunterClient {
         "DON'T LOOK UPON HIM", "TURN AWAY", "DO NOT LOOK", "HE SEES YOU", "LOOK AWAY");
     private static double previousFeedRows;
     private static double feedRows;
-    private static final Set<UUID> HUNTER_PLAYERS = new HashSet<>();
+    static final Set<UUID> HUNTER_PLAYERS = new HashSet<>();
     private static final SoundEvent STARE_SOUND = SoundEvent.createVariableRangeEvent(
-        ResourceLocation.fromNamespaceAndPath("hunter", "dont_look_upon_him"));
+        Identifier.fromNamespaceAndPath("hunter", "dont_look_upon_him"));
     private enum StareCue { EYES, SCREAM, WARNING }
     private static final long STARE_CUE_COOLDOWN_NANOS = 30_000_000_000L;
     private static final Map<StareCue, Long> lastStareCueTimes = new java.util.EnumMap<>(StareCue.class);
     private static StareCue stareCue;
     private static SimpleSoundInstance stareWarning;
-    private static final ResourceLocation CURSED_EYES =
-        ResourceLocation.fromNamespaceAndPath("hunter", "textures/gui/cursed_eyes.png");
-    private static final List<ResourceLocation> STARE_FRAMES = List.of(
-        ResourceLocation.fromNamespaceAndPath("hunter", "textures/gui/stare_2.png"),
-        ResourceLocation.fromNamespaceAndPath("hunter", "textures/gui/stare_3.png"),
-        ResourceLocation.fromNamespaceAndPath("hunter", "textures/gui/stare_4.png"),
-        ResourceLocation.fromNamespaceAndPath("hunter", "textures/gui/stare_5.png"));
+    private static final Identifier CURSED_EYES =
+        Identifier.fromNamespaceAndPath("hunter", "textures/gui/cursed_eyes.png");
+    private static final List<Identifier> STARE_FRAMES = List.of(
+        Identifier.fromNamespaceAndPath("hunter", "textures/gui/stare_2.png"),
+        Identifier.fromNamespaceAndPath("hunter", "textures/gui/stare_3.png"),
+        Identifier.fromNamespaceAndPath("hunter", "textures/gui/stare_4.png"),
+        Identifier.fromNamespaceAndPath("hunter", "textures/gui/stare_5.png"));
     private static final int STARE_TICKS_PER_FRAME = 2;
     private static final int EYES_DURATION_TICKS = 10 * 20;
     private static final int EYES_FADE_OUT_TICKS = 30;
@@ -136,14 +141,17 @@ public final class HunterClient {
     private static UUID activeEyesTarget;
     private static float eyesOpacity;
     private static float previousEyesOpacity;
-    private static final MadGodModel<Player> HUNTER_PLAYER_MODEL =
-        new MadGodModel<>(MadGodModel.createBodyLayer().bakeRoot());
+    // First-person parts are drawn later, so they cannot share a pose with avatars.
+    private static final MadGodModel FIRST_PERSON_MODEL =
+        new MadGodModel(MadGodModel.createBodyLayer().bakeRoot());
+    private static final MadGodModel HUNTER_PLAYER_MODEL =
+        new MadGodModel(MadGodModel.createBodyLayer().bakeRoot());
 
-    @Mod.EventBusSubscriber(modid = "hunter", value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+    @Mod.EventBusSubscriber(modid = "hunter", value = Dist.CLIENT)
     public static final class ModBus {
         @SubscribeEvent
         public static void bakeCorruption(ModelEvent.ModifyBakingResult event) {
-            CorruptedBlockModel.replace(event.getModels());
+            CorruptedBlockModel.replace(event.getResults().blockStateModels());
         }
 
         @SubscribeEvent
@@ -153,10 +161,12 @@ public final class HunterClient {
         }
 
         @SubscribeEvent
-        public static void registerEntityRenderers(EntityRenderersEvent.RegisterRenderers event) {
-            event.registerEntityRenderer(HunterMod.DUMMY.get(), HunterDummyRenderer::new);
-            event.registerEntityRenderer(HunterMod.TEST_PLAYER.get(), LimbTestPlayerRenderer::new);
-            event.registerEntityRenderer(HunterMod.HUNTER_ZOMBIE.get(), HunterZombieRenderer::new);
+        public static void registerEntityRenderers(RegisterEvent event) {
+            event.register(ClientRegistries.ENTITY_RENDERER, registry -> {
+                registry.register(HunterMod.DUMMY.getId(), (EntityRendererProvider<HunterDummy>) HunterDummyRenderer::new);
+                registry.register(HunterMod.TEST_PLAYER.getId(), (EntityRendererProvider<LimbTestPlayer>) LimbTestPlayerRenderer::new);
+                registry.register(HunterMod.HUNTER_ZOMBIE.getId(), (EntityRendererProvider<HunterZombie>) HunterZombieRenderer::new);
+            });
         }
 
         @SubscribeEvent
@@ -166,7 +176,7 @@ public final class HunterClient {
         }
     }
 
-    @Mod.EventBusSubscriber(modid = "hunter", value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
+    @Mod.EventBusSubscriber(modid = "hunter", value = Dist.CLIENT)
     public static final class ForgeBus {
         @SubscribeEvent
         public static void onCurseInput(MovementInputUpdateEvent event) {
@@ -174,8 +184,8 @@ public final class HunterClient {
             if (player == null || player != event.getEntity() || !player.isAlive()) return;
             if (bloodQuarry == null && !MadGodLimbs.isDown(player)) return;
             var input = event.getInput();
-            input.leftImpulse = input.forwardImpulse = 0;
-            input.up = input.down = input.left = input.right = input.shiftKeyDown = input.jumping = false;
+            input.moveVector = Vec2.ZERO;
+            input.keyPresses = Input.EMPTY;
             if (MadGodLimbs.isDown(player)) return;
             Player quarry = player.level().getPlayerByUUID(bloodQuarry);
             if (quarry != null) {
@@ -190,20 +200,29 @@ public final class HunterClient {
             player.setYRot(player.getYRot() + Mth.wrapDegrees(yaw - player.getYRot()));
             player.setXRot(pitch);
             boolean chase = horizontal > 1.5 || (quarry != null && !player.hasLineOfSight(quarry));
-            input.up = chase;
-            input.forwardImpulse = chase ? 1.0F : 0.0F;
-            input.jumping = player.isInWater() || (chase && player.horizontalCollision && player.onGround());
+            boolean jump = player.isInWater() || (chase && player.horizontalCollision && player.onGround());
+            input.keyPresses = new Input(chase, false, false, false, jump, false, chase);
+            input.moveVector = chase ? new Vec2(0, 1) : Vec2.ZERO;
             player.setSprinting(chase && player.getFoodData().getFoodLevel() > 6);
         }
 
         @SubscribeEvent
-        public static void onCurseInteraction(InputEvent.InteractionKeyMappingTriggered event) {
+        public static boolean onAttack(InputEvent.InteractionKeyMappingTriggered.Attack event) {
+            if (!shouldBlockInteraction()) return false;
+            event.setSwingHand(false);
+            return true;
+        }
+
+        @SubscribeEvent
+        public static boolean onUse(InputEvent.InteractionKeyMappingTriggered.UseItem event) {
+            if (!shouldBlockInteraction()) return false;
+            event.setSwingHand(false);
+            return true;
+        }
+
+        private static boolean shouldBlockInteraction() {
             var player = Minecraft.getInstance().player;
-            if ((bloodQuarry != null || (player != null && MadGodLimbs.isDown(player)))
-                    && (event.isAttack() || event.isUseItem())) {
-                event.setSwingHand(false);
-                event.setCanceled(true);
-            }
+            return bloodQuarry != null || (player != null && MadGodLimbs.isDown(player));
         }
 
         @SubscribeEvent
@@ -215,12 +234,9 @@ public final class HunterClient {
         }
 
         @SubscribeEvent
-        public static void onTick(TickEvent.ClientTickEvent event) {
-            if (event.phase != TickEvent.Phase.END) {
-                return;
-            }
+        public static void onTick(TickEvent.ClientTickEvent.Post event) {
             while (GRAB_THROW.consumeClick()) {
-                if (Minecraft.getInstance().player != null && Minecraft.getInstance().screen == null) {
+                if (Minecraft.getInstance().player != null && Minecraft.getInstance().gui.screen() == null) {
                     HunterNetwork.sendGrabThrow();
                 }
             }
@@ -246,7 +262,7 @@ public final class HunterClient {
             if (minecraft.player != null && minecraft.level != null && fogTargetIntensity > 0.0F) {
                 minecraft.getMusicManager().stopPlaying();
                 if (fogMusic == null || !minecraft.getSoundManager().isActive(fogMusic)) {
-                    fogMusic = SimpleSoundInstance.forUI(FOG_SOUND, 1.0F);
+                    fogMusic = SimpleSoundInstance.forUI(net.minecraft.core.Holder.direct(FOG_SOUND));
                     minecraft.getSoundManager().play(fogMusic);
                 }
             } else if (fogMusic != null) {
@@ -335,33 +351,34 @@ public final class HunterClient {
                     }))));
         }
 
-        // Draw and flush the eyes before the normal-priority red stare overlay.
-        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.HIGH)
-        public static void onRenderCursedEyes(RenderGuiEvent.Post event) {
-            float alpha = Mth.lerp(event.getPartialTick(), previousEyesOpacity, eyesOpacity);
+        @SubscribeEvent
+        public static void registerOverlays(AddGuiOverlayLayersEvent event) {
+            event.getLayeredDraw().add(Identifier.fromNamespaceAndPath("hunter", "effects"), (graphics, delta) -> {
+                float partialTick = delta.getGameTimeDeltaPartialTick(false);
+                onRenderCursedEyes(graphics, partialTick);
+                onRenderHunterEffects(graphics);
+                onRenderStareOverlay(graphics, partialTick);
+            });
+        }
+
+        private static void onRenderCursedEyes(GuiGraphicsExtractor graphics, float partialTick) {
+            float alpha = Mth.lerp(partialTick, previousEyesOpacity, eyesOpacity);
             if (alpha <= 0.0F) return;
-            GuiGraphics graphics = event.getGuiGraphics();
             int screenWidth = graphics.guiWidth();
             int screenHeight = graphics.guiHeight();
             // Fit the supplied 933 x 740 artwork without stretching it.
             float scale = Math.min(screenWidth * 0.55F / 933, screenHeight * 0.65F / 740);
             int width = Math.round(933 * scale);
             int height = Math.round(740 * scale);
-            RenderSystem.enableBlend();
-            RenderSystem.defaultBlendFunc();
-            graphics.setColor(1, 1, 1, alpha);
-            graphics.blit(CURSED_EYES, (screenWidth - width) / 2, (screenHeight - height) / 2,
-                width, height, 0, 0, 933, 740, 933, 740);
-            graphics.flush();
-            graphics.setColor(1, 1, 1, 1);
-            RenderSystem.disableBlend();
+            graphics.blit(GuiPipeline.TEXTURED, CURSED_EYES, (screenWidth - width) / 2, (screenHeight - height) / 2,
+                0, 0, width, height, 933, 740, 933, 740, (Math.round(alpha * 255) << 24) | 0xFFFFFF);
         }
 
         private static void spawnFogSnow(Minecraft minecraft, float intensity) {
             var level = minecraft.level;
             var player = minecraft.player;
             if (level == null || player == null) return;
-            var random = level.random;
+            var random = level.getRandom();
             int flakes = Mth.floor(6 * intensity + random.nextFloat());
             for (int i = 0; i < flakes; i++) {
                 double x = player.getX() + (random.nextDouble() - 0.5) * 14;
@@ -396,92 +413,66 @@ public final class HunterClient {
             previousFeedRows = feedRows = 0.0D;
         }
 
-        @SubscribeEvent
-        public static void onRenderHunterEffects(RenderGuiEvent.Post event) {
+        private static void onRenderHunterEffects(GuiGraphicsExtractor graphics) {
             Minecraft minecraft = Minecraft.getInstance();
-            if (!showHunterEffects || minecraft.options.hideGui) return;
+            if (!showHunterEffects || minecraft.gui.hud.isHidden()) return;
             String fog = "Cursed Fog: " + (hunterFogEnabled ? "ON" : "OFF");
             String stare = "Stare: " + (hunterStareEnabled ? "ON" : "OFF");
-            int right = event.getGuiGraphics().guiWidth() - 8;
-            event.getGuiGraphics().drawString(minecraft.font, fog, right - minecraft.font.width(fog), 8,
-                hunterFogEnabled ? 0x55FF55 : 0xAAAAAA);
-            event.getGuiGraphics().drawString(minecraft.font, stare, right - minecraft.font.width(stare), 20,
-                hunterStareEnabled ? 0x55FF55 : 0xAAAAAA);
+            int right = graphics.guiWidth() - 8;
+            graphics.text(minecraft.font, fog, right - minecraft.font.width(fog), 8,
+                hunterFogEnabled ? 0xFF55FF55 : 0xFFAAAAAA);
+            graphics.text(minecraft.font, stare, right - minecraft.font.width(stare), 20,
+                hunterStareEnabled ? 0xFF55FF55 : 0xFFAAAAAA);
         }
 
         @SubscribeEvent
-        public static void onRenderHand(RenderHandEvent event) {
+        public static boolean onRenderHand(RenderHandEvent event) {
             var player = Minecraft.getInstance().player;
-            if (player == null) return;
+            if (player == null) return false;
             var arm = player.getMainArm();
             if (event.getHand() == InteractionHand.OFF_HAND) arm = arm.getOpposite();
-            if (MadGodLimbs.missingArm(player, arm)) event.setCanceled(true);
+            return MadGodLimbs.missingArm(player, arm);
         }
 
         @SubscribeEvent
-        public static void onRenderHunterArm(RenderArmEvent event) {
-            if (MadGodLimbs.missingArm(event.getPlayer(), event.getArm())) {
-                event.setCanceled(true);
-                return;
-            }
-            if (!HUNTER_PLAYERS.contains(event.getPlayer().getUUID())) return;
-
-            VertexConsumer buffer = event.getMultiBufferSource()
-                .getBuffer(RenderType.entityCutoutNoCull(MadGodModel.TEXTURE));
-            HUNTER_PLAYER_MODEL.renderFirstPersonArm(event.getArm(), event.getPoseStack(),
-                buffer, event.getPackedLight());
-            event.setCanceled(true);
+        public static boolean onRenderHunterArm(RenderArmEvent event) {
+            var player = Minecraft.getInstance().player;
+            if (player == null) return false;
+            if (MadGodLimbs.missingArm(player, event.getArm())) return true;
+            if (!HUNTER_PLAYERS.contains(player.getUUID())) return false;
+            FIRST_PERSON_MODEL.renderFirstPersonArm(event.getArm(), event.getPoseStack(),
+                event.getNodeCollector(), event.getPackedLight());
+            return true;
         }
 
         @SubscribeEvent
-        public static void onRenderHunterPlayer(RenderPlayerEvent.Pre event) {
-            Player player = event.getEntity();
-            if (!HUNTER_PLAYERS.contains(player.getUUID())) {
-                // PlayerRenderer resets visibility from the skin settings before each Pre event.
-                hideMissingParts(event.getRenderer().getModel(), MadGodLimbs.lost(player));
-                return;
-            }
-
-            event.setCanceled(true);
-
+        public static boolean onRenderHunterPlayer(RenderAvatarEvent.Pre event) {
+            if (!(event.getState() instanceof HunterAvatarState state) || !state.hunter) return false;
             PoseStack poseStack = event.getPoseStack();
-            float partialTick = event.getPartialTick();
-            float bodyYaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot);
-            float headYaw = Mth.rotLerp(partialTick, player.yHeadRotO, player.yHeadRot);
-            float netHeadYaw = Mth.wrapDegrees(headYaw - bodyYaw);
-            float headPitch = Mth.lerp(partialTick, player.xRotO, player.getXRot());
-            float limbSwingAmount = player.walkAnimation.speed(partialTick);
-            float limbSwing = player.walkAnimation.position(partialTick);
-
             poseStack.pushPose();
-            poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - bodyYaw));
+            poseStack.rotateDegrees(Axis.YP, 180.0F - state.bodyRot);
             poseStack.scale(-1.0F, -1.0F, 1.0F);
             poseStack.scale(MadGodStare.PLAYER_SCALE, MadGodStare.PLAYER_SCALE, MadGodStare.PLAYER_SCALE);
             poseStack.translate(0.0D, -MadGodStare.RENDER_ORIGIN_Y, 0.0D);
-
-            HUNTER_PLAYER_MODEL.setupAnim(player, limbSwing, limbSwingAmount,
-                player.tickCount + partialTick, netHeadYaw, headPitch);
-            VertexConsumer vertexConsumer = event.getMultiBufferSource()
-                .getBuffer(RenderType.entityCutoutNoCull(MadGodModel.TEXTURE));
-            HUNTER_PLAYER_MODEL.renderToBuffer(poseStack, vertexConsumer,
-                event.getPackedLight(), OverlayTexture.NO_OVERLAY,
-                1.0F, 1.0F, 1.0F, 1.0F);
+            event.getNodeCollector().submitModel(HUNTER_PLAYER_MODEL, state, poseStack,
+                RenderTypes.entityCutout(MadGodModel.TEXTURE), state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
             poseStack.popPose();
+            return true;
         }
 
         @SubscribeEvent
         public static void onStareFov(ViewportEvent.ComputeFov event) {
             if (event.usedConfiguredFov()) {
                 float zoom = Mth.lerp((float) event.getPartialTick(), previousZoom, stareZoom);
-                event.setFOV(event.getFOV() * (1.0D - 0.4D * zoom));
+                event.setFOV(event.getFOV() * (1.0F - 0.4F * zoom));
             }
         }
 
         @SubscribeEvent
-        public static void onRenderFog(ViewportEvent.RenderFog event) {
+        public static boolean onRenderFog(ViewportEvent.RenderFog event) {
             float intensity = Mth.lerp((float) event.getPartialTick(), previousFogIntensity, fogIntensity);
             if (intensity <= 0.0F) {
-                return;
+                return false;
             }
             float vanillaNear = event.getNearPlaneDistance();
             float vanillaFar = event.getFarPlaneDistance();
@@ -492,7 +483,7 @@ public final class HunterClient {
             event.setFarPlaneDistance(Mth.lerp(intensity, vanillaFar, targetFar));
             // Forge only applies changed plane distances when this event is
             // canceled; otherwise vanilla keeps its original fog settings.
-            event.setCanceled(true);
+            return true;
         }
 
         @SubscribeEvent
@@ -507,26 +498,20 @@ public final class HunterClient {
             event.setBlue(Mth.lerp(blend, event.getBlue(), 0.0F));
         }
 
-        @SubscribeEvent
-        public static void onRenderStareOverlay(RenderGuiEvent.Post event) {
+        private static void onRenderStareOverlay(GuiGraphicsExtractor graphics, float partialTick) {
             if (stareIntensity <= 0.0F) {
                 return;
             }
             Minecraft minecraft = Minecraft.getInstance();
-            GuiGraphics graphics = event.getGuiGraphics();
             int width = minecraft.getWindow().getGuiScaledWidth();
             int height = minecraft.getWindow().getGuiScaledHeight();
             float alpha = Math.min(0.92F, 0.08F + stareIntensity * 0.84F);
             int frame = (stareTicks / STARE_TICKS_PER_FRAME) % STARE_FRAMES.size();
-            RenderSystem.enableBlend();
-            RenderSystem.defaultBlendFunc();
-            graphics.setColor(1, 1, 1, alpha);
-            graphics.blit(STARE_FRAMES.get(frame), 0, 0, width, height, 0, 0, 1920, 1080, 1920, 1080);
-            graphics.setColor(1, 1, 1, 1);
-            RenderSystem.disableBlend();
+            graphics.blit(GuiPipeline.TEXTURED, STARE_FRAMES.get(frame), 0, 0, 0, 0, width, height,
+                1920, 1080, 1920, 1080, (Math.round(alpha * 255) << 24) | 0xFFFFFF);
 
             // Each whole row introduces a new message; older messages keep their identity.
-            double rows = Mth.lerp(event.getPartialTick(), previousFeedRows, feedRows);
+            double rows = Mth.lerp(partialTick, previousFeedRows, feedRows);
             long newest = (long) rows;
             float textScale = 1.4F;
             int spacing = (int) (minecraft.font.lineHeight * textScale) + 7;
@@ -537,17 +522,17 @@ public final class HunterClient {
                 String warning = STARE_WARNINGS.get((int) (message % STARE_WARNINGS.size()));
                 Component boldWarning = Component.literal(warning).withStyle(ChatFormatting.BOLD);
                 int textAlpha = 255 - 100 * (y - top) / Math.max(1, bottom - top);
-                float time = stareTicks + event.getPartialTick();
+                float time = stareTicks + partialTick;
                 float shake = 1.0F + 2.0F * stareIntensity;
                 float shakeX = (float) Math.sin(time * 2.7F + message * 1.9D) * shake;
                 float shakeY = (float) Math.cos(time * 3.3F + message * 2.3D) * shake;
-                graphics.pose().pushPose();
-                graphics.pose().translate(width / 2.0F + shakeX, y + shakeY, 0.0F);
-                graphics.pose().scale(textScale, textScale, 1.0F);
-                graphics.drawString(minecraft.font, boldWarning,
+                graphics.pose().pushMatrix();
+                graphics.pose().translate(width / 2.0F + shakeX, y + shakeY);
+                graphics.pose().scale(textScale, textScale);
+                graphics.text(minecraft.font, boldWarning,
                     -minecraft.font.width(boldWarning) / 2, 0,
                     (textAlpha << 24) | 0x00FFD0D0, true);
-                graphics.pose().popPose();
+                graphics.pose().popMatrix();
             }
         }
 
@@ -597,21 +582,21 @@ public final class HunterClient {
             float assistStrength = 0.25F + stareIntensity * 0.35F;
             float maxStep = 3.0F + stareIntensity * 5.0F;
             minecraft.player.setYRot(minecraft.player.getYRot()
-                + Mth.clamp(yawDifference * assistStrength, -maxStep, maxStep));
+                + Math.clamp(yawDifference * assistStrength, -maxStep, maxStep));
             minecraft.player.setXRot(minecraft.player.getXRot()
-                + Mth.clamp(pitchDifference * assistStrength, -maxStep, maxStep));
+                + Math.clamp(pitchDifference * assistStrength, -maxStep, maxStep));
         }
     }
 
     public static void openHunterScreen(List<HunterNetwork.PlayerOption> players, UUID chosen,
             boolean visibleToEveryone, boolean auraEnabled, boolean stareAuraEnabled, int points, boolean refresh) {
         if (refresh) {
-            if (Minecraft.getInstance().screen instanceof HunterScreen screen) {
+            if (Minecraft.getInstance().gui.screen() instanceof HunterScreen screen) {
                 screen.updateState(players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points);
             }
             return;
         }
-        Minecraft.getInstance().setScreen(
+        Minecraft.getInstance().gui.setScreen(
             new HunterScreen(players, chosen, visibleToEveryone, auraEnabled, stareAuraEnabled, points));
     }
 
@@ -638,7 +623,7 @@ public final class HunterClient {
     }
 
     public static void setFogIntensity(float intensity) {
-        fogTargetIntensity = Mth.clamp(intensity, 0.0F, 1.0F);
+        fogTargetIntensity = Math.clamp(intensity, 0.0F, 1.0F);
     }
 
     private static void clearStareCue(Minecraft minecraft) {
@@ -673,7 +658,7 @@ public final class HunterClient {
             if (stareCue != null) switch (stareCue) {
                 case EYES -> ForgeBus.showCursedEyes(hunterId);
                 case WARNING -> {
-                    stareWarning = SimpleSoundInstance.forUI(STARE_SOUND, 1.0F);
+                    stareWarning = SimpleSoundInstance.forUI(net.minecraft.core.Holder.direct(STARE_SOUND));
                     minecraft.getSoundManager().play(stareWarning);
                 }
                 case SCREAM -> { } // The tick below starts and maintains the scream.
