@@ -218,6 +218,12 @@ public class HunterMod {
     }
 
     @SubscribeEvent
+    public void onWatchChunk(net.minecraftforge.event.level.ChunkWatchEvent.Watch event) {
+        AngerData.get(event.getLevel().getServer()).syncChunkEffect(
+            event.getLevel(), event.getPos(), event.getPlayer());
+    }
+
+    @SubscribeEvent
     public void onLogin(PlayerEvent.PlayerLoggedInEvent e) {
         if (e.getEntity() instanceof ServerPlayer player) {
             HunterManager.restoreHunter(player);

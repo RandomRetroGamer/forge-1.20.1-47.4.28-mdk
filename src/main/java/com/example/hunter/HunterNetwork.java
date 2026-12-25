@@ -9,6 +9,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkDirection;
@@ -18,11 +19,10 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class HunterNetwork {
-    private static final String PROTOCOL_VERSION = "6";
+    private static final String PROTOCOL_VERSION = "7";
     private static final int OPEN_SCREEN_PACKET = 0;
     private static final int MENU_ACTION_PACKET = 1;
-    private static final int CHUNK_INFECTION_PACKET = 5;
-    private static final int CHUNK_DELETION_START_PACKET = 6;
+    private static final int CHUNK_EFFECT_PACKET = 5;
     private static final int HUNTER_APPEARANCE_PACKET = 7;
     static final int MODE_INVISIBLE = 0;
     static final int MODE_EVERYONE = 1;
@@ -97,17 +97,10 @@ public final class HunterNetwork {
             .decoder(StareStatePacket::decode)
             .consumerMainThread(StareStatePacket::handle)
             .add();
-        CHANNEL.messageBuilder(ChunkInfectionPacket.class, CHUNK_INFECTION_PACKET,
-                NetworkDirection.PLAY_TO_CLIENT)
-            .encoder(ChunkInfectionPacket::encode)
-            .decoder(ChunkInfectionPacket::decode)
-            .consumerMainThread(ChunkInfectionPacket::handle)
-            .add();
-        CHANNEL.messageBuilder(ChunkDeletionStartPacket.class, CHUNK_DELETION_START_PACKET,
-                NetworkDirection.PLAY_TO_CLIENT)
-            .encoder(ChunkDeletionStartPacket::encode)
-            .decoder(ChunkDeletionStartPacket::decode)
-            .consumerMainThread(ChunkDeletionStartPacket::handle)
+        CHANNEL.messageBuilder(ChunkEffectPacket.class, CHUNK_EFFECT_PACKET, NetworkDirection.PLAY_TO_CLIENT)
+            .encoder(ChunkEffectPacket::encode)
+            .decoder(ChunkEffectPacket::decode)
+            .consumerMainThread(ChunkEffectPacket::handle)
             .add();
         CHANNEL.messageBuilder(HunterAppearancePacket.class, HUNTER_APPEARANCE_PACKET,
                 NetworkDirection.PLAY_TO_CLIENT)
@@ -243,15 +236,10 @@ public final class HunterNetwork {
             new StareStatePacket(intensity, hunterId));
     }
 
-    public static void broadcastChunkInfection(net.minecraft.server.level.ServerLevel level, int chunkX, int chunkZ) {
-        CHANNEL.send(PacketDistributor.DIMENSION.with(level::dimension),
-            new ChunkInfectionPacket(level.dimension().location(), chunkX, chunkZ));
-    }
-
-    public static void broadcastChunkDeletionStart(ServerPlayer source, int chunkX, int chunkZ,
-            int durationTicks) {
-        CHANNEL.send(PacketDistributor.DIMENSION.with(source.serverLevel()::dimension), new ChunkDeletionStartPacket(
-            source.serverLevel().dimension().location(), chunkX, chunkZ, durationTicks));
+    static void sendChunkEffect(PacketDistributor.PacketTarget target, ResourceLocation dimension,
+            ChunkPos pos, int rimY, boolean infected, long ageTicks) {
+        int age = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, ageTicks));
+        CHANNEL.send(target, new ChunkEffectPacket(dimension, pos, rimY, infected, age));
     }
 
     public static void sendMenuAction(int mode, UUID target) {
@@ -349,49 +337,25 @@ public final class HunterNetwork {
         }
     }
 
-    private record ChunkInfectionPacket(ResourceLocation dimension, int chunkX, int chunkZ) {
+    private record ChunkEffectPacket(ResourceLocation dimension, ChunkPos pos, int rimY,
+            boolean infected, int ageTicks) {
         private void encode(FriendlyByteBuf buffer) {
             buffer.writeResourceLocation(dimension);
-            buffer.writeInt(chunkX);
-            buffer.writeInt(chunkZ);
+            buffer.writeChunkPos(pos);
+            buffer.writeInt(rimY);
+            buffer.writeBoolean(infected);
+            buffer.writeVarInt(ageTicks);
         }
 
-        private static ChunkInfectionPacket decode(FriendlyByteBuf buffer) {
-            return new ChunkInfectionPacket(
-                buffer.readResourceLocation(), buffer.readInt(), buffer.readInt());
+        private static ChunkEffectPacket decode(FriendlyByteBuf buffer) {
+            return new ChunkEffectPacket(buffer.readResourceLocation(), buffer.readChunkPos(),
+                buffer.readInt(), buffer.readBoolean(), buffer.readVarInt());
         }
 
-        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
-            NetworkEvent.Context context = contextSupplier.get();
-            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
-                net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> HunterClient.addInfectedChunk(dimension, chunkX, chunkZ)
-            ));
-            context.setPacketHandled(true);
-        }
-    }
-
-    private record ChunkDeletionStartPacket(ResourceLocation dimension, int chunkX, int chunkZ,
-            int durationTicks) {
-        private void encode(FriendlyByteBuf buffer) {
-            buffer.writeResourceLocation(dimension);
-            buffer.writeInt(chunkX);
-            buffer.writeInt(chunkZ);
-            buffer.writeVarInt(durationTicks);
-        }
-
-        private static ChunkDeletionStartPacket decode(FriendlyByteBuf buffer) {
-            return new ChunkDeletionStartPacket(
-                buffer.readResourceLocation(), buffer.readInt(), buffer.readInt(), buffer.readVarInt());
-        }
-
-        private void handle(Supplier<NetworkEvent.Context> contextSupplier) {
-            NetworkEvent.Context context = contextSupplier.get();
-            context.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(
-                net.minecraftforge.api.distmarker.Dist.CLIENT,
-                () -> () -> HunterClient.startChunkDeletion(dimension, chunkX, chunkZ, durationTicks)
-            ));
-            context.setPacketHandled(true);
+        private void handle(Supplier<NetworkEvent.Context> context) {
+            context.get().setPacketHandled(true);
+            DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
+                () -> () -> ChunkCorruptionRenderer.update(dimension, pos, rimY, infected, ageTicks));
         }
     }
 

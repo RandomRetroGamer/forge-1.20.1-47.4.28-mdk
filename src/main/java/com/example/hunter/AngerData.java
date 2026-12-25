@@ -7,12 +7,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.ArrayDeque;
 import java.util.HashSet;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.network.PacketDistributor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
@@ -31,6 +35,9 @@ public class AngerData extends SavedData {
     private int smeltedOreCount;
     private int cookedFoodCount;
     private final List<CompoundTag> infections = new ArrayList<>();
+    private record SiteKey(String dimension, long chunk) {}
+    // Chunk watches are frequent. Index the same tags used by the round-robin sweep.
+    private final Map<SiteKey, CompoundTag> sitesByChunk = new HashMap<>();
     private final List<CompoundTag> deletions = new ArrayList<>();
     private int nextSite;
 
@@ -48,7 +55,7 @@ public class AngerData extends SavedData {
         data.smeltedOreCount = Math.floorMod(tag.getInt("smeltedOreCount"), ORES_PER_POINT);
         data.cookedFoodCount = Math.floorMod(tag.getInt("cookedFoodCount"), COOKED_FOOD_PER_POINT);
         ListTag sites = tag.getList("infections", Tag.TAG_COMPOUND);
-        for (int i = 0; i < sites.size(); i++) data.infections.add(sites.getCompound(i).copy());
+        for (int i = 0; i < sites.size(); i++) data.addSite(sites.getCompound(i).copy());
         ListTag jobs = tag.getList("deletions", Tag.TAG_COMPOUND);
         for (int i = 0; i < jobs.size(); i++) data.deletions.add(jobs.getCompound(i).copy());
         return data;
@@ -93,7 +100,13 @@ public class AngerData extends SavedData {
         setDirty();
     }
 
-    boolean queueDeletion(ServerLevel level, ChunkPos pos) {
+    private void addSite(CompoundTag site) {
+        infections.add(site);
+        long chunk = ChunkPos.asLong(site.getInt("x") >> 4, site.getInt("z") >> 4);
+        sitesByChunk.put(new SiteKey(site.getString("dimension"), chunk), site);
+    }
+
+    boolean queueDeletion(ServerLevel level, ChunkPos pos, int rimY) {
         String dimension = level.dimension().location().toString();
         for (CompoundTag job : deletions) {
             if (job.getLong("chunk") == pos.toLong() && dimension.equals(job.getString("dimension"))) {
@@ -104,11 +117,50 @@ public class AngerData extends SavedData {
         CompoundTag job = new CompoundTag();
         job.putString("dimension", dimension);
         job.putLong("chunk", pos.toLong());
+        job.putInt("rimY", rimY);
         job.putLong("due", level.getGameTime() + HunterManager.CHUNK_DELETION_CHARGE_TICKS);
         job.putInt("nextY", level.getMaxBuildHeight() - 1);
         deletions.add(job);
         setDirty();
+        HunterNetwork.sendChunkEffect(PacketDistributor.TRACKING_CHUNK.with(() -> level.getChunk(pos.x, pos.z)),
+            level.dimension().location(), pos, rimY, false, 0);
         return true;
+    }
+
+    void syncChunkEffect(ServerLevel level, ChunkPos pos, ServerPlayer player) {
+        if (deletions.isEmpty() && infections.isEmpty()) return;
+        ResourceLocation id = level.dimension().location();
+        String dimension = id.toString();
+        for (CompoundTag job : deletions) {
+            if (job.getLong("chunk") != pos.toLong() || !dimension.equals(job.getString("dimension"))) continue;
+            long age = level.getGameTime() - job.getLong("due") + HunterManager.CHUNK_DELETION_CHARGE_TICKS;
+            HunterNetwork.sendChunkEffect(PacketDistributor.PLAYER.with(() -> player), id, pos,
+                rimHeight(level, pos, job), false, age);
+            return;
+        }
+        CompoundTag site = sitesByChunk.get(new SiteKey(dimension, pos.toLong()));
+        if (site != null) {
+            long age = site.contains("infectedAt") ? level.getGameTime() - site.getLong("infectedAt") : Integer.MAX_VALUE;
+            HunterNetwork.sendChunkEffect(PacketDistributor.PLAYER.with(() -> player), id, pos,
+                rimHeight(level, pos, site), true, age);
+        }
+    }
+
+    private int rimHeight(ServerLevel level, ChunkPos pos, CompoundTag tag) {
+        if (tag.contains("rimY")) return tag.getInt("rimY");
+        // Old holes have no heightmap left. Sample the adjacent lip without loading chunks.
+        for (Direction dir : Direction.Plane.HORIZONTAL) {
+            int x = pos.getMiddleBlockX() + dir.getStepX() * 9;
+            int z = pos.getMiddleBlockZ() + dir.getStepZ() * 9;
+            var neighbor = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+            if (neighbor == null) continue;
+            int y = neighbor.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) + 1;
+            if (y <= level.getMinBuildHeight()) continue;
+            tag.putInt("rimY", y);
+            setDirty();
+            return y;
+        }
+        return level.getSeaLevel();
     }
 
     // One shared budget across dimensions. Unloaded jobs resume when their chunk returns.
@@ -126,25 +178,30 @@ public class AngerData extends SavedData {
             var chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
             if (chunk == null) continue;
             int next = HunterManager.clearLayers(level, chunk, job.getInt("nextY"));
-            if (next < level.getMinBuildHeight()) iterator.remove();
-            else job.putInt("nextY", next);
+            if (next < level.getMinBuildHeight()) {
+                iterator.remove();
+                int rimY = rimHeight(level, pos, job);
+                startInfection(level, pos, rimY);
+                HunterNetwork.sendChunkEffect(PacketDistributor.TRACKING_CHUNK.with(() -> chunk),
+                    id, pos, rimY, true, 0);
+            } else job.putInt("nextY", next);
             setDirty();
             break;
         }
     }
 
-    public void startInfection(ServerLevel level, int chunkX, int chunkZ) {
+    private void startInfection(ServerLevel level, ChunkPos pos, int rimY) {
         String dimension = level.dimension().location().toString();
-        for (CompoundTag existing : infections) {
-            if (existing.getInt("x") == chunkX * 16 && existing.getInt("z") == chunkZ * 16
-                    && dimension.equals(existing.getString("dimension"))) return;
+        CompoundTag site = sitesByChunk.get(new SiteKey(dimension, pos.toLong()));
+        if (site == null) {
+            site = new CompoundTag();
+            site.putString("dimension", dimension);
+            site.putInt("x", pos.getMinBlockX());
+            site.putInt("z", pos.getMinBlockZ());
+            addSite(site);
         }
-        CompoundTag site = new CompoundTag();
-        site.putString("dimension", dimension);
-        site.putInt("x", chunkX * 16);
-        site.putInt("z", chunkZ * 16);
-        infections.add(site);
-        setDirty();
+        site.putInt("rimY", rimY);
+        site.putLong("infectedAt", level.getGameTime());
     }
 
     /** Sweep a bounded area in small batches, growing roots first and filling behind them. */

@@ -174,6 +174,7 @@ public class HunterScreen extends Screen {
     }
     private void choose(int mode, UUID target) {
         HunterNetwork.sendMenuAction(mode, target);
+        if (mode == HunterNetwork.MODE_DELETE_CHUNK) onClose();
         if (mode == HunterNetwork.MODE_BLOOD_CURSE) {
             targetAction = -1;
             firstVisiblePlayer = 0;

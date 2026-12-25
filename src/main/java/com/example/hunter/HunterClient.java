@@ -4,12 +4,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.KeyMapping;
-import net.minecraft.client.Camera;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.commands.Commands;
 import com.mojang.blaze3d.systems.RenderSystem;
-import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -24,13 +22,11 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.Vec3;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import org.joml.Matrix3f;
-import org.joml.Matrix4f;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.event.MovementInputUpdateEvent;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.minecraftforge.client.event.ModelEvent;
 import net.minecraftforge.client.event.ViewportEvent;
 import net.minecraftforge.client.event.RenderGuiEvent;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
@@ -46,12 +42,9 @@ import com.mojang.math.Axis;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -82,7 +75,6 @@ public final class HunterClient {
     private static final float FOG_NEAR_DISTANCE = 12.0F;
     private static final float FOG_FAR_DISTANCE = 60.0F;
     private static final float FOG_FAR_DISTANCE_REDUCTION = 15.0F;
-    private static final int CHUNK_LINE_FADE_TICKS = 20;
     private static final KeyMapping OPEN_MENU =
         new KeyMapping("key.hunter.open_menu", GLFW.GLFW_KEY_Z, "key.categories.hunter");
     private static final KeyMapping GRAB_THROW =
@@ -122,7 +114,6 @@ public final class HunterClient {
         "DON'T LOOK UPON HIM", "TURN AWAY", "DO NOT LOOK", "HE SEES YOU", "LOOK AWAY");
     private static double previousFeedRows;
     private static double feedRows;
-    private static final Map<InfectedChunk, ChunkEffect> INFECTED_CHUNKS = new HashMap<>();
     private static final Set<UUID> HUNTER_PLAYERS = new HashSet<>();
     private static final SoundEvent STARE_SOUND = SoundEvent.createVariableRangeEvent(
         ResourceLocation.fromNamespaceAndPath("hunter", "dont_look_upon_him"));
@@ -150,6 +141,11 @@ public final class HunterClient {
 
     @Mod.EventBusSubscriber(modid = "hunter", value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
     public static final class ModBus {
+        @SubscribeEvent
+        public static void bakeCorruption(ModelEvent.ModifyBakingResult event) {
+            CorruptedBlockModel.replace(event.getModels());
+        }
+
         @SubscribeEvent
         public static void registerEntityLayers(EntityRenderersEvent.RegisterLayerDefinitions event) {
             event.registerLayerDefinition(MadGodModel.LAYER_LOCATION, MadGodModel::createBodyLayer);
@@ -384,7 +380,6 @@ public final class HunterClient {
             bloodQuarry = null;
             bloodDestination = Vec3.ZERO;
             showHunterEffects = hunterFogEnabled = hunterStareEnabled = false;
-            INFECTED_CHUNKS.clear();
             HUNTER_PLAYERS.clear();
             lastStareCueTimes.clear();
             clearStareCue(Minecraft.getInstance());
@@ -557,69 +552,6 @@ public final class HunterClient {
         }
 
         @SubscribeEvent
-        public static void onRenderChunkInfection(RenderLevelStageEvent event) {
-            if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS
-                    || INFECTED_CHUNKS.isEmpty()) {
-                return;
-            }
-
-            Minecraft minecraft = Minecraft.getInstance();
-            if (minecraft.level == null) {
-                return;
-            }
-
-            Camera camera = event.getCamera();
-            Vec3 cameraPosition = camera.getPosition();
-            MultiBufferSource.BufferSource buffer = minecraft.renderBuffers().bufferSource();
-            PoseStack poseStack = event.getPoseStack();
-            poseStack.pushPose();
-            poseStack.translate(-cameraPosition.x, -cameraPosition.y, -cameraPosition.z);
-
-            int minBuildHeight = minecraft.level.getMinBuildHeight();
-            int maxBuildHeight = minecraft.level.getMaxBuildHeight();
-            ResourceLocation dimension = minecraft.level.dimension().location();
-            long gameTime = minecraft.level.getGameTime();
-            Iterator<Map.Entry<InfectedChunk, ChunkEffect>> effects = INFECTED_CHUNKS.entrySet().iterator();
-            while (effects.hasNext()) {
-                Map.Entry<InfectedChunk, ChunkEffect> entry = effects.next();
-                InfectedChunk infected = entry.getKey();
-                ChunkEffect effect = entry.getValue();
-                long elapsed = gameTime - effect.startTick();
-                if (!dimension.equals(infected.dimension()) || elapsed >= effect.chargeTicks() + CHUNK_LINE_FADE_TICKS) {
-                    effects.remove();
-                    continue;
-                }
-
-                double centerX = infected.chunkX() * 16.0D + 8.0D;
-                double centerZ = infected.chunkZ() * 16.0D + 8.0D;
-                if (Math.abs(centerX - cameraPosition.x) > 144.0D
-                        || Math.abs(centerZ - cameraPosition.z) > 144.0D
-                        || !event.getFrustum().isVisible(new net.minecraft.world.phys.AABB(
-                            centerX - 16, minBuildHeight - 4, centerZ - 16,
-                            centerX + 16, maxBuildHeight + 4, centerZ + 16))) {
-                    continue;
-                }
-
-                if (effect.chargeTicks() > 0) {
-                    float progress = Math.max(0.0F,
-                        Math.min(1.0F, (elapsed + event.getPartialTick()) / effect.chargeTicks()));
-                    drawRisingLines(poseStack, buffer.getBuffer(RenderType.lines()), effect.pattern().segments(),
-                        infected.chunkX(), infected.chunkZ(), minBuildHeight, maxBuildHeight, progress, 1.0F);
-                    continue;
-                }
-
-                float age = elapsed + event.getPartialTick();
-                float remaining = Mth.clamp(1.0F - age / CHUNK_LINE_FADE_TICKS, 0.0F, 1.0F);
-                if (remaining > 0.0F) {
-                    drawRisingLines(poseStack, buffer.getBuffer(RenderType.lines()), effect.pattern().segments(),
-                        infected.chunkX(), infected.chunkZ(), minBuildHeight, maxBuildHeight, 1.0F, remaining);
-                }
-            }
-            poseStack.popPose();
-            buffer.endBatch(RenderType.lines());
-        }
-
-        @SubscribeEvent
         public static void onCameraAngles(ViewportEvent.ComputeCameraAngles event) {
             if (stareIntensity <= 0.0F) {
                 return;
@@ -751,233 +683,10 @@ public final class HunterClient {
         stareHunterId = hunterId;
         MadGodScreaming.tick(minecraft, stareCue == StareCue.SCREAM ? stareIntensity : 0.0F);
     }
-    public static void startChunkDeletion(ResourceLocation dimension, int chunkX, int chunkZ,
-            int durationTicks) {
-        InfectedChunk chunk = new InfectedChunk(dimension, chunkX, chunkZ);
-        long startTick = clientGameTime();
-        INFECTED_CHUNKS.put(chunk, new ChunkEffect(
-            InfectionPattern.create(chunk), startTick, Math.max(1, durationTicks)));
-    }
-
-    public static void addInfectedChunk(ResourceLocation dimension, int chunkX, int chunkZ) {
-        InfectedChunk chunk = new InfectedChunk(dimension, chunkX, chunkZ);
-        ChunkEffect previous = INFECTED_CHUNKS.get(chunk);
-        INFECTED_CHUNKS.put(chunk, new ChunkEffect(
-            previous == null ? InfectionPattern.create(chunk) : previous.pattern(), clientGameTime(), 0));
-    }
-
-    private static long clientGameTime() {
-        Minecraft minecraft = Minecraft.getInstance();
-        return minecraft.level == null ? 0L : minecraft.level.getGameTime();
-    }
-
-    private static void drawRisingLines(PoseStack poseStack, VertexConsumer lines,
-            List<Segment> segments, int chunkX, int chunkZ, int minBuildHeight,
-            int maxBuildHeight, float progress, float opacity) {
-        float height = maxBuildHeight - minBuildHeight;
-        int alpha = Math.round(255.0F * Mth.clamp(opacity, 0.0F, 1.0F));
-        for (Segment segment : segments) {
-            Point start = segment.start();
-            Point end = segment.end();
-            // Reveal the actual crooked segments below the rising front.
-            // Clipping (rather than stretching) preserves connected branches.
-            if (start.y() > progress && end.y() > progress) continue;
-            if (start.y() > progress || end.y() > progress) {
-                float t = (progress - start.y()) / (end.y() - start.y());
-                Point clipped = new Point(Mth.lerp(t, start.x(), end.x()), progress,
-                    Mth.lerp(t, start.z(), end.z()));
-                if (start.y() > progress) start = clipped;
-                else end = clipped;
-            }
-            drawLine(poseStack, lines,
-                chunkX * 16.0F + start.x(), minBuildHeight + height * start.y(),
-                chunkZ * 16.0F + start.z(),
-                chunkX * 16.0F + end.x(), minBuildHeight + height * end.y(),
-                chunkZ * 16.0F + end.z(), 0, 0, 0, alpha);
-        }
-    }
-
-    private static void drawLine(PoseStack poseStack, VertexConsumer lines,
-            float startX, float startY, float startZ, float endX, float endY, float endZ,
-            int red, int green, int blue, int alpha) {
-        PoseStack.Pose pose = poseStack.last();
-        Matrix4f matrix = pose.pose();
-        Matrix3f normal = pose.normal();
-        // The lines shader uses this direction to expand the segment in screen space.
-        float dx = endX - startX;
-        float dy = endY - startY;
-        float dz = endZ - startZ;
-        float length = Mth.sqrt(dx * dx + dy * dy + dz * dz);
-        if (length < 1.0E-6F) return;
-        lines.vertex(matrix, startX, startY, startZ)
-            .color(red, green, blue, alpha)
-            .normal(normal, dx / length, dy / length, dz / length)
-            .endVertex();
-        lines.vertex(matrix, endX, endY, endZ)
-            .color(red, green, blue, alpha)
-            .normal(normal, dx / length, dy / length, dz / length)
-            .endVertex();
-    }
 
     static float twitch(float time, float phase, float fastSpeed, float amount) {
         return Mth.sin(time * fastSpeed + phase) * amount
             + Mth.sin(time * (fastSpeed * 2.7F) + phase * 1.9F) * amount * 0.35F;
-    }
-
-    private record InfectedChunk(ResourceLocation dimension, int chunkX, int chunkZ) {
-    }
-
-    private record ChunkEffect(InfectionPattern pattern, long startTick, int chargeTicks) {
-    }
-
-    private record Point(float x, float y, float z) {
-    }
-
-    private record Segment(Point start, Point end) {
-    }
-
-    private record InfectionPattern(List<Segment> segments) {
-        private static InfectionPattern create(InfectedChunk chunk) {
-            long seed = 0x9E3779B97F4A7C15L;
-            seed ^= chunk.dimension().hashCode() * 0x632BE59BD9B4E019L;
-            seed ^= ((long) chunk.chunkX() * 341873128712L);
-            seed ^= ((long) chunk.chunkZ() * 132897987541L);
-            Random random = new Random(seed);
-            List<Segment> segments = new ArrayList<>();
-
-            // Four tall, crooked veins make the empty chunk read as an infected
-            // hole instead of a perfectly clean square. They run most of the
-            // build height and are backed by smaller branching web pieces.
-            for (int side = 0; side < 4; side++) {
-                Point previous = edgePoint(side, 0.0F, random, true);
-                int edgeJoints = 9 + random.nextInt(5);
-                for (int joint = 1; joint <= edgeJoints; joint++) {
-                    float height = joint / (float) edgeJoints;
-                    Point next = edgePoint(side, height, random, true);
-                    segments.add(new Segment(previous, next));
-                    previous = next;
-                }
-
-                int webBands = 3 + random.nextInt(4);
-                for (int band = 0; band < webBands; band++) {
-                    float height = 0.06F + random.nextFloat() * 0.88F;
-                    int bandJoints = 3 + random.nextInt(4);
-                    Point bandStart = edgePointAt(side, height, 0.0F, random, true);
-                    for (int joint = 1; joint <= bandJoints; joint++) {
-                        float along = joint / (float) bandJoints;
-                        Point bandEnd = edgePointAt(side,
-                            clamp(height + (random.nextFloat() - 0.5F) * 0.05F, 0.02F, 0.98F),
-                            along, random, true);
-                        segments.add(new Segment(bandStart, bandEnd));
-                        bandStart = bandEnd;
-                    }
-                }
-
-                int branchCount = 7 + random.nextInt(6);
-                for (int branch = 0; branch < branchCount; branch++) {
-                    addBranch(segments, side, random);
-                }
-
-                // Keep the upper silhouette unchanged, but make the bottom
-                // look like a tangled nest of infected wires.
-                addBottomChaos(segments, side, random);
-            }
-
-            // A few long pieces cross the corners and give the outline a
-            // spiderweb-like silhouette when viewed from above or below.
-            for (int piece = 0; piece < 8; piece++) {
-                int side = random.nextInt(4);
-                Point previous = edgePointAt(side, 0.08F + random.nextFloat() * 0.84F,
-                    random.nextFloat(), random, false);
-                int joints = 2 + random.nextInt(3);
-                for (int joint = 0; joint < joints; joint++) {
-                    Point next = new Point(
-                        clamp(previous.x() + (random.nextFloat() - 0.5F) * 7.0F, -1.5F, 17.5F),
-                        clamp(previous.y() + (random.nextFloat() - 0.5F) * 0.12F, 0.02F, 0.98F),
-                        clamp(previous.z() + (random.nextFloat() - 0.5F) * 7.0F, -1.5F, 17.5F));
-                    segments.add(new Segment(previous, next));
-                    previous = next;
-                }
-            }
-            return new InfectionPattern(segments);
-        }
-
-        private static void addBranch(List<Segment> segments, int side, Random random) {
-            Point previous = edgePointAt(side, 0.08F + random.nextFloat() * 0.84F,
-                random.nextFloat(), random, false);
-            float inwardX = side == 0 ? 1.0F : side == 1 ? -1.0F : 0.0F;
-            float inwardZ = side == 2 ? 1.0F : side == 3 ? -1.0F : 0.0F;
-            int joints = 2 + random.nextInt(3);
-            for (int joint = 0; joint < joints; joint++) {
-                float length = 1.5F + random.nextFloat() * 3.5F;
-                Point next = new Point(
-                    clamp(previous.x() + inwardX * length + (random.nextFloat() - 0.5F) * 2.5F,
-                        -1.5F, 17.5F),
-                    clamp(previous.y() + (random.nextFloat() - 0.5F) * 0.08F, 0.02F, 0.98F),
-                    clamp(previous.z() + inwardZ * length + (random.nextFloat() - 0.5F) * 2.5F,
-                        -1.5F, 17.5F));
-                segments.add(new Segment(previous, next));
-                previous = next;
-            }
-        }
-
-        private static void addBottomChaos(List<Segment> segments, int side, Random random) {
-            int tendrilCount = 5 + random.nextInt(5);
-            float inwardX = side == 0 ? 1.0F : side == 1 ? -1.0F : 0.0F;
-            float inwardZ = side == 2 ? 1.0F : side == 3 ? -1.0F : 0.0F;
-
-            for (int tendril = 0; tendril < tendrilCount; tendril++) {
-                Point previous = edgePointAt(side, 0.015F + random.nextFloat() * 0.10F,
-                    random.nextFloat(), random, true);
-                int joints = 3 + random.nextInt(5);
-                for (int joint = 0; joint < joints; joint++) {
-                    float length = 1.0F + random.nextFloat() * 4.5F;
-                    Point next = new Point(
-                        clamp(previous.x() + inwardX * length
-                            + (random.nextFloat() - 0.5F) * 4.5F, -1.5F, 17.5F),
-                        clamp(previous.y() + (random.nextFloat() - 0.5F) * 0.07F, 0.01F, 0.22F),
-                        clamp(previous.z() + inwardZ * length
-                            + (random.nextFloat() - 0.5F) * 4.5F, -1.5F, 17.5F));
-                    segments.add(new Segment(previous, next));
-
-                    // Short side forks make the lower wires overlap instead
-                    // of reading as evenly spaced spokes.
-                    if (random.nextFloat() < 0.55F) {
-                        Point fork = new Point(
-                            clamp(previous.x() + (random.nextFloat() - 0.5F) * 6.0F,
-                                -1.5F, 17.5F),
-                            clamp(previous.y() + (random.nextFloat() - 0.5F) * 0.08F,
-                                0.01F, 0.22F),
-                            clamp(previous.z() + (random.nextFloat() - 0.5F) * 6.0F,
-                                -1.5F, 17.5F));
-                        segments.add(new Segment(previous, fork));
-                    }
-                    previous = next;
-                }
-            }
-        }
-
-        private static Point edgePoint(int side, float height, Random random, boolean dramatic) {
-            float along = (random.nextFloat() - 0.5F) * (dramatic ? 2.0F : 1.0F);
-            return edgePointAt(side, height, 0.5F + along / 16.0F, random, dramatic);
-        }
-
-        private static Point edgePointAt(int side, float height, float along,
-                Random random, boolean dramatic) {
-            float offset = (random.nextFloat() - 0.5F) * (dramatic ? 2.4F : 1.2F);
-            float tangentJitter = (random.nextFloat() - 0.5F) * (dramatic ? 1.2F : 0.6F);
-            float tangent = clamp(along * 16.0F + tangentJitter, -1.5F, 17.5F);
-            return switch (side) {
-                case 0 -> new Point(offset, height, tangent);
-                case 1 -> new Point(16.0F + offset, height, tangent);
-                case 2 -> new Point(tangent, height, offset);
-                default -> new Point(tangent, height, 16.0F + offset);
-            };
-        }
-
-        private static float clamp(float value, float min, float max) {
-            return Math.max(min, Math.min(max, value));
-        }
     }
 
     private HunterClient() {

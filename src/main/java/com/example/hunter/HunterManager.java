@@ -235,14 +235,13 @@ public class HunterManager {
         return true;
     }
 
-    /** Starts the sky-beam animation before clearing the chunk. */
+    /** Capture the rim before clearing it, even when the hunter is flying. */
     public static boolean beginChunkDeletion(ServerPlayer hunter) {
-        AngerData anger = AngerData.get(hunter.server);
-        ChunkPos chunkPos = hunter.chunkPosition();
-        if (!anger.queueDeletion(hunter.serverLevel(), chunkPos)) return false;
-        HunterNetwork.broadcastChunkDeletionStart(
-            hunter, chunkPos.x, chunkPos.z, CHUNK_DELETION_CHARGE_TICKS);
-        return true;
+        ServerLevel level = hunter.serverLevel();
+        int ground = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+            hunter.getBlockX(), hunter.getBlockZ());
+        int rimY = ground <= level.getMinBuildHeight() ? hunter.getBlockY() : Math.min(ground, hunter.getBlockY());
+        return AngerData.get(hunter.server).queueDeletion(level, hunter.chunkPosition(), rimY);
     }
 
     /** Work downwards so falling blocks don't repeatedly land in the next batch. */
@@ -282,8 +281,6 @@ public class HunterManager {
             entity.discard();
         }
         chunk.setUnsaved(true);
-        AngerData.get(level.getServer()).startInfection(level, chunkPos.x, chunkPos.z);
-        HunterNetwork.broadcastChunkInfection(level, chunkPos.x, chunkPos.z);
         return y;
     }
 
