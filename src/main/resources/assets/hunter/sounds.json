@@ -1,4 +1,7 @@
 {
+  "mad_god_screaming": {
+    "sounds": [{"name": "hunter:mad_god_screaming", "stream": true}]
+  },
   "mad_god_breathing": {
     "sounds": [{"name": "hunter:mad_god_breathing", "stream": false}]
   },

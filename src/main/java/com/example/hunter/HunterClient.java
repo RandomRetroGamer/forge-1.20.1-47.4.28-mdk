@@ -126,9 +126,11 @@ public final class HunterClient {
     private static final Set<UUID> HUNTER_PLAYERS = new HashSet<>();
     private static final SoundEvent STARE_SOUND = SoundEvent.createVariableRangeEvent(
         ResourceLocation.fromNamespaceAndPath("hunter", "dont_look_upon_him"));
-    private static final long STARE_SOUND_COOLDOWN_NANOS = 30_000_000_000L;
-    private static long lastStareSoundNanos;
-    private static boolean stareSoundPlayed;
+    private enum StareCue { EYES, SCREAM, WARNING }
+    private static final long STARE_CUE_COOLDOWN_NANOS = 30_000_000_000L;
+    private static final Map<StareCue, Long> lastStareCueTimes = new java.util.EnumMap<>(StareCue.class);
+    private static StareCue stareCue;
+    private static SimpleSoundInstance stareWarning;
     private static final ResourceLocation CURSED_EYES =
         ResourceLocation.fromNamespaceAndPath("hunter", "textures/gui/cursed_eyes.png");
     private static final List<ResourceLocation> STARE_FRAMES = List.of(
@@ -139,10 +141,7 @@ public final class HunterClient {
     private static final int STARE_TICKS_PER_FRAME = 2;
     private static final int EYES_DURATION_TICKS = 10 * 20;
     private static final int EYES_FADE_OUT_TICKS = 30;
-    private static final int EYES_COOLDOWN_TICKS = 60 * 20;
     private static int eyesTicksLeft;
-    private static int eyesCooldownLeft;
-    private static UUID lastEyesTarget;
     private static UUID activeEyesTarget;
     private static float eyesOpacity;
     private static float previousEyesOpacity;
@@ -247,6 +246,7 @@ public final class HunterClient {
             }
             Minecraft minecraft = Minecraft.getInstance();
             MadGodBreathing.tick(minecraft, HUNTER_PLAYERS);
+            MadGodScreaming.tick(minecraft, stareCue == StareCue.SCREAM ? stareIntensity : 0.0F);
             if (minecraft.player != null && minecraft.level != null && fogTargetIntensity > 0.0F) {
                 minecraft.getMusicManager().stopPlaying();
                 if (fogMusic == null || !minecraft.getSoundManager().isActive(fogMusic)) {
@@ -288,11 +288,6 @@ public final class HunterClient {
                 if (eyesTicksLeft > 0 && activeEyesTarget != null && !activeEyesTarget.equals(target)) {
                     eyesTicksLeft = Math.min(eyesTicksLeft, EYES_FADE_OUT_TICKS);
                 }
-                if (target != null && !target.equals(lastEyesTarget) && eyesTicksLeft == 0
-                        && eyesCooldownLeft == 0 && player.getRandom().nextInt(5) == 0) {
-                    showCursedEyes(target);
-                }
-                lastEyesTarget = target;
             }
             if (eyesTicksLeft > 0) {
                 if (eyesTicksLeft <= EYES_FADE_OUT_TICKS) {
@@ -302,8 +297,7 @@ public final class HunterClient {
                     eyesOpacity = Math.min(1.0F, eyesOpacity + 0.05F);
                 }
                 eyesTicksLeft--;
-            } else if (eyesCooldownLeft > 0) {
-                eyesCooldownLeft--;
+
             }
         }
 
@@ -331,7 +325,6 @@ public final class HunterClient {
             activeEyesTarget = target;
             previousEyesOpacity = eyesOpacity = 0.0F;
             eyesTicksLeft = target == null ? 3 * 20 : EYES_DURATION_TICKS;
-            eyesCooldownLeft = EYES_COOLDOWN_TICKS;
         }
 
         @SubscribeEvent
@@ -339,6 +332,8 @@ public final class HunterClient {
             event.getDispatcher().register(Commands.literal("hunter")
                 .then(Commands.literal("test")
                     .then(Commands.literal("cursedeyes").executes(context -> {
+                        clearStareCue(Minecraft.getInstance());
+                        stareCue = StareCue.EYES;
                         showCursedEyes(findEyesTarget(Minecraft.getInstance()));
                         return 1;
                     }))));
@@ -385,13 +380,14 @@ public final class HunterClient {
         @SubscribeEvent
         public static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
             MadGodBreathing.clear(Minecraft.getInstance());
+            MadGodScreaming.clear(Minecraft.getInstance());
             bloodQuarry = null;
             bloodDestination = Vec3.ZERO;
             showHunterEffects = hunterFogEnabled = hunterStareEnabled = false;
             INFECTED_CHUNKS.clear();
             HUNTER_PLAYERS.clear();
-            eyesTicksLeft = eyesCooldownLeft = 0;
-            lastEyesTarget = null;
+            lastStareCueTimes.clear();
+            clearStareCue(Minecraft.getInstance());
             activeEyesTarget = null;
             previousEyesOpacity = eyesOpacity = 0.0F;
             stareHunterId = null;
@@ -713,19 +709,48 @@ public final class HunterClient {
         fogTargetIntensity = Mth.clamp(intensity, 0.0F, 1.0F);
     }
 
+    private static void clearStareCue(Minecraft minecraft) {
+        MadGodScreaming.clear(minecraft);
+        if (stareWarning != null) minecraft.getSoundManager().stop(stareWarning);
+        stareWarning = null;
+        stareCue = null;
+        eyesTicksLeft = 0;
+        previousEyesOpacity = eyesOpacity = 0.0F;
+        activeEyesTarget = null;
+    }
+
     public static void setStareState(float intensity, UUID hunterId) {
-        long now = System.nanoTime();
+        Minecraft minecraft = Minecraft.getInstance();
         if (intensity > 0.0F && hunterId != null
                 && (stareIntensity <= 0.0F || !hunterId.equals(stareHunterId))
-                && (!stareSoundPlayed || now - lastStareSoundNanos >= STARE_SOUND_COOLDOWN_NANOS)) {
-            Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(STARE_SOUND, 1.0F));
-            lastStareSoundNanos = now;
-            stareSoundPlayed = true;
+                && minecraft.player != null && minecraft.level != null) {
+            // Pick once per encounter. Clear lingering cues before starting a new one.
+            clearStareCue(minecraft);
+            long now = System.nanoTime();
+            List<StareCue> available = new ArrayList<>();
+            for (StareCue cue : StareCue.values()) {
+                Long lastPlayed = lastStareCueTimes.get(cue);
+                if (lastPlayed == null || now - lastPlayed >= STARE_CUE_COOLDOWN_NANOS) {
+                    available.add(cue);
+                }
+            }
+            if (!available.isEmpty()) {
+                stareCue = available.get(minecraft.player.getRandom().nextInt(available.size()));
+                lastStareCueTimes.put(stareCue, now);
+            }
+            if (stareCue != null) switch (stareCue) {
+                case EYES -> ForgeBus.showCursedEyes(hunterId);
+                case WARNING -> {
+                    stareWarning = SimpleSoundInstance.forUI(STARE_SOUND, 1.0F);
+                    minecraft.getSoundManager().play(stareWarning);
+                }
+                case SCREAM -> { } // The tick below starts and maintains the scream.
+            }
         }
         stareIntensity = Math.max(0.0F, Math.min(1.0F, intensity));
         stareHunterId = hunterId;
+        MadGodScreaming.tick(minecraft, stareCue == StareCue.SCREAM ? stareIntensity : 0.0F);
     }
-
     public static void startChunkDeletion(ResourceLocation dimension, int chunkX, int chunkZ,
             int durationTicks) {
         InfectedChunk chunk = new InfectedChunk(dimension, chunkX, chunkZ);
