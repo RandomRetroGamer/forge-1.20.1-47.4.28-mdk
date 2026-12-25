@@ -604,7 +604,7 @@ public final class HunterClient {
                     float progress = Math.max(0.0F,
                         Math.min(1.0F, (elapsed + event.getPartialTick()) / effect.chargeTicks()));
                     drawRisingLines(poseStack, buffer.getBuffer(RenderType.lines()), effect.pattern().segments(),
-                        infected.chunkX(), infected.chunkZ(), minBuildHeight, maxBuildHeight, progress);
+                        infected.chunkX(), infected.chunkZ(), minBuildHeight, maxBuildHeight, progress, 1.0F);
                     continue;
                 }
 
@@ -612,7 +612,7 @@ public final class HunterClient {
                 float remaining = Mth.clamp(1.0F - age / CHUNK_LINE_FADE_TICKS, 0.0F, 1.0F);
                 if (remaining > 0.0F) {
                     drawRisingLines(poseStack, buffer.getBuffer(RenderType.lines()), effect.pattern().segments(),
-                        infected.chunkX(), infected.chunkZ(), minBuildHeight, maxBuildHeight, remaining);
+                        infected.chunkX(), infected.chunkZ(), minBuildHeight, maxBuildHeight, 1.0F, remaining);
                 }
             }
             poseStack.popPose();
@@ -773,19 +773,33 @@ public final class HunterClient {
 
     private static void drawRisingLines(PoseStack poseStack, VertexConsumer lines,
             List<Segment> segments, int chunkX, int chunkZ, int minBuildHeight,
-            int maxBuildHeight, float progress) {
+            int maxBuildHeight, float progress, float opacity) {
+        float height = maxBuildHeight - minBuildHeight;
+        int alpha = Math.round(255.0F * Mth.clamp(opacity, 0.0F, 1.0F));
         for (Segment segment : segments) {
-            Point point = segment.start();
-            float x = chunkX * 16.0F + point.x();
-            float z = chunkZ * 16.0F + point.z();
-            float topY = minBuildHeight + (maxBuildHeight - minBuildHeight) * progress;
-            drawLine(poseStack, lines, x, minBuildHeight, z, x, topY, z, 0, 0, 0);
+            Point start = segment.start();
+            Point end = segment.end();
+            // Reveal the actual crooked segments below the rising front.
+            // Clipping (rather than stretching) preserves connected branches.
+            if (start.y() > progress && end.y() > progress) continue;
+            if (start.y() > progress || end.y() > progress) {
+                float t = (progress - start.y()) / (end.y() - start.y());
+                Point clipped = new Point(Mth.lerp(t, start.x(), end.x()), progress,
+                    Mth.lerp(t, start.z(), end.z()));
+                if (start.y() > progress) start = clipped;
+                else end = clipped;
+            }
+            drawLine(poseStack, lines,
+                chunkX * 16.0F + start.x(), minBuildHeight + height * start.y(),
+                chunkZ * 16.0F + start.z(),
+                chunkX * 16.0F + end.x(), minBuildHeight + height * end.y(),
+                chunkZ * 16.0F + end.z(), 0, 0, 0, alpha);
         }
     }
 
     private static void drawLine(PoseStack poseStack, VertexConsumer lines,
             float startX, float startY, float startZ, float endX, float endY, float endZ,
-            int red, int green, int blue) {
+            int red, int green, int blue, int alpha) {
         PoseStack.Pose pose = poseStack.last();
         Matrix4f matrix = pose.pose();
         Matrix3f normal = pose.normal();
@@ -796,11 +810,11 @@ public final class HunterClient {
         float length = Mth.sqrt(dx * dx + dy * dy + dz * dz);
         if (length < 1.0E-6F) return;
         lines.vertex(matrix, startX, startY, startZ)
-            .color(red, green, blue, 255)
+            .color(red, green, blue, alpha)
             .normal(normal, dx / length, dy / length, dz / length)
             .endVertex();
         lines.vertex(matrix, endX, endY, endZ)
-            .color(red, green, blue, 255)
+            .color(red, green, blue, alpha)
             .normal(normal, dx / length, dy / length, dz / length)
             .endVertex();
     }
