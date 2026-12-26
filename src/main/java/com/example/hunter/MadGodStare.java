@@ -35,14 +35,25 @@ final class MadGodStare {
             .add(Vec3.directionFromRotation(pitch, yaw).scale(-FACE_Z * unit));
     }
 
-    // A stale server packet must never pull a player back after they look away.
+    // Acquisition stays narrow; an established curse grips a much wider angle.
+    static boolean isWithinHold(Player viewer, LivingEntity hunter) {
+        Vec3 delta = eyes(hunter).subtract(viewer.getEyePosition());
+        return delta.lengthSqr() > 1.0E-10
+            && viewer.getLookAngle().dot(delta.normalize()) >= Math.cos(Math.toRadians(35.0D));
+    }
+
+    static double mouseScale(float intensity) {
+        return 0.24D - 0.12D * Math.clamp(intensity, 0.0F, 1.0F);
+    }
+
+    // Cover, range and a decisive turn beyond the hold cone still release the player.
     static boolean focus(Player viewer, LivingEntity hunter, float intensity) {
         if (!viewer.isAlive() || !hunter.isAlive() || viewer.level() != hunter.level()
                 || viewer.distanceToSqr(hunter) > HunterMod.STARE_RANGE * HunterMod.STARE_RANGE) return false;
         Vec3 target = eyes(hunter);
         Vec3 delta = target.subtract(viewer.getEyePosition());
         if (delta.lengthSqr() < 1.0E-10 || !canSee(viewer, target)
-                || !isLookingAt(viewer, hunter)) return false;
+                || !isWithinHold(viewer, hunter)) return false;
 
         if (delta.horizontalDistanceSqr() > 1.0E-10) {
             float yaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
@@ -54,9 +65,10 @@ final class MadGodStare {
     }
 
     static float pullRotation(float current, float target, float intensity) {
-        // At most 12-24 degrees per second, once per client tick, never a snap.
-        float maxStep = 0.6F + 0.6F * Math.clamp(intensity, 0.0F, 1.0F);
-        float offset = Mth.wrapDegrees(target - current) * 0.15F;
+        // Strong from first contact, rising to 120 degrees/second at full strength.
+        float strength = Math.clamp(intensity, 0.0F, 1.0F);
+        float maxStep = 3.0F + 3.0F * strength;
+        float offset = Mth.wrapDegrees(target - current) * (0.45F + 0.2F * strength);
         return current + Math.clamp(offset, -maxStep, maxStep);
     }
 
