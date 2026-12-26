@@ -432,7 +432,7 @@ public class HunterMod {
                 // Keep the same mask when two hunters cross. Allow one missed
                 // sample for the client's corrected rotation to reach the server.
                 if (!MadGodStare.canSee(viewer, MadGodStare.eyes(hunter))) continue;
-                if (!MadGodStare.isLookingAt(viewer, hunter)) {
+                if (!MadGodStare.isWithinHold(viewer, hunter)) {
                     if (viewer.isAlive() && !progress.missedSample) {
                         progress.missedSample = true;
                         return; // No damage or progress while looking away.

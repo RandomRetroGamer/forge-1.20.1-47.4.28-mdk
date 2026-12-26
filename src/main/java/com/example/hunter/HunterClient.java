@@ -576,13 +576,13 @@ public final class HunterClient {
             && minecraft.level.getEntity(stareHunterId) instanceof LivingEntity hunter
             && hunter.isAlive() && minecraft.player.isAlive()
             && minecraft.player.distanceToSqr(hunter) <= HunterMod.STARE_RANGE * HunterMod.STARE_RANGE
-            && MadGodStare.isLookingAt(minecraft.player, hunter)
+            && MadGodStare.isWithinHold(minecraft.player, hunter)
             && MadGodStare.canSee(minecraft.player, MadGodStare.eyes(hunter));
     }
 
     public static double stareMouseScale() {
-        // Always retain at least 40% of mouse input, even at full curse strength.
-        return isStareLocked() ? 0.6D - 0.2D * stareIntensity : 1.0D;
+        // Heavy resistance immediately, tightening to 12% input at full strength.
+        return isStareLocked() ? MadGodStare.mouseScale(stareIntensity) : 1.0D;
     }
 
     private static void updateStareLock(Minecraft minecraft) {
