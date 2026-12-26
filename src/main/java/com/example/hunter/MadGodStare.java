@@ -35,21 +35,29 @@ final class MadGodStare {
             .add(Vec3.directionFromRotation(pitch, yaw).scale(-FACE_Z * unit));
     }
 
-    // Only called for a server-confirmed capture. Follow the moving mask even
-    // if the player turned away between the server check and packet arrival.
-    static boolean focus(Player viewer, LivingEntity hunter) {
+    // A stale server packet must never pull a player back after they look away.
+    static boolean focus(Player viewer, LivingEntity hunter, float intensity) {
         if (!viewer.isAlive() || !hunter.isAlive() || viewer.level() != hunter.level()
                 || viewer.distanceToSqr(hunter) > HunterMod.STARE_RANGE * HunterMod.STARE_RANGE) return false;
         Vec3 target = eyes(hunter);
         Vec3 delta = target.subtract(viewer.getEyePosition());
-        if (delta.lengthSqr() < 1.0E-10 || !canSee(viewer, target)) return false;
+        if (delta.lengthSqr() < 1.0E-10 || !canSee(viewer, target)
+                || !isLookingAt(viewer, hunter)) return false;
 
         if (delta.horizontalDistanceSqr() > 1.0E-10) {
             float yaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
-            viewer.setYRot(viewer.getYRot() + Mth.wrapDegrees(yaw - viewer.getYRot()));
+            viewer.setYRot(pullRotation(viewer.getYRot(), yaw, intensity));
         }
-        viewer.setXRot((float) Math.toDegrees(Math.atan2(-delta.y, delta.horizontalDistance())));
+        float pitch = (float) Math.toDegrees(Math.atan2(-delta.y, delta.horizontalDistance()));
+        viewer.setXRot(Math.clamp(pullRotation(viewer.getXRot(), pitch, intensity), -90.0F, 90.0F));
         return true;
+    }
+
+    static float pullRotation(float current, float target, float intensity) {
+        // At most 12-24 degrees per second, once per client tick, never a snap.
+        float maxStep = 0.6F + 0.6F * Math.clamp(intensity, 0.0F, 1.0F);
+        float offset = Mth.wrapDegrees(target - current) * 0.15F;
+        return current + Math.clamp(offset, -maxStep, maxStep);
     }
 
     static boolean isLookingAt(Player viewer, LivingEntity hunter) {
