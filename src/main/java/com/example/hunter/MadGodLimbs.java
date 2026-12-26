@@ -13,15 +13,14 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.level.BlockEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.eventbus.api.listener.Priority;
+import net.minecraftforge.eventbus.api.listener.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid = "hunter")
@@ -32,7 +31,7 @@ public final class MadGodLimbs {
         new BlockParticleOption(ParticleTypes.BLOCK, Blocks.REDSTONE_BLOCK.defaultBlockState());
 
     public static int lost(Player player) {
-        return player.getPersistentData().getInt(KEY);
+        return player.getPersistentData().getIntOr(KEY, 0);
     }
 
     public static boolean missingArm(Player player, HumanoidArm arm) {
@@ -59,58 +58,57 @@ public final class MadGodLimbs {
         }
     }
 
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onAttack(AttackEntityEvent event) {
+    @SubscribeEvent(priority = Priority.LOWEST)
+    public static boolean onAttack(AttackEntityEvent event) {
         if (isDown(event.getEntity())) {
-            event.setCanceled(true);
-            return;
+            return true;
         }
         if (!(event.getEntity() instanceof ServerPlayer hunter)
                 || !(event.getTarget() instanceof LivingEntity victim)
                 || !MadGodGrab.isHolding(hunter, victim) || !HunterManager.isHunter(hunter.getUUID())
                 || !hunter.isAlive() || hunter.isSpectator() || !victim.isAlive()
-                || hunter.level() != victim.level()) return;
+                || hunter.level() != victim.level()) return false;
 
         int previous;
         if (victim instanceof ServerPlayer player) {
             if (player.isCreative() || player.isSpectator() || HunterManager.isHunter(player.getUUID())
-                    || !player.canHarmPlayer(hunter)) return;
+                    || !player.canHarmPlayer(hunter)) return false;
             previous = lost(player);
         } else if (victim instanceof LimbTestPlayer target) {
             previous = target.lost();
-        } else return;
+        } else return false;
 
         // Replace the swing before vanilla applies damage, knockback, or weapon effects.
-        event.setCanceled(true);
-        if (previous >= PARTS.length) return;
+        if (previous >= PARTS.length) return true;
         hunter.resetAttackStrengthTicker();
         updateVictim(victim, previous + 1);
         victim.level().playSound(null, victim.blockPosition(), SoundEvents.PLAYER_HURT,
             SoundSource.PLAYERS, 1.0F, 0.8F);
         if (previous == 4) {
-            victim.setLastHurtByPlayer(hunter);
-            victim.kill();
+            victim.setLastHurtByPlayer(hunter, 100);
+            victim.kill(hunter.level());
             if (victim.isAlive()) {
                 // Another mod prevented death. Keep the finishing hit available.
                 updateVictim(victim, 4);
-                return;
+                return true;
             }
         } else if (previous == 3) {
             victim.stopUsingItem();
             victim.stopRiding();
             if (victim instanceof ServerPlayer player && player.isSleeping()) player.stopSleepInBed(true, true);
         }
-        hunter.displayClientMessage(Component.literal(victim.getName().getString() + " lost their "
+        hunter.sendSystemMessage(Component.literal(victim.getName().getString() + " lost their "
             + PARTS[previous] + "."), true);
         if (victim instanceof ServerPlayer player) {
-            player.displayClientMessage(Component.literal("You lost your " + PARTS[previous] + "."), true);
+            player.sendSystemMessage(Component.literal("You lost your " + PARTS[previous] + "."), true);
         }
+        return true;
     }
 
     @SubscribeEvent
-    public static void onTick(TickEvent.PlayerTickEvent event) {
-        Player player = event.player;
-        if (event.phase != TickEvent.Phase.START || lost(player) < 4) return;
+    public static void onTick(TickEvent.PlayerTickEvent.Pre event) {
+        Player player = event.player();
+        if (lost(player) < 4) return;
         if (!isDown(player)) {
             if (player.getForcedPose() == Pose.SWIMMING) player.setForcedPose(null);
             return;
@@ -147,21 +145,41 @@ public final class MadGodLimbs {
             double y = victim.getY() + (prone ? 0.35 : height);
             double z = victim.getZ() + leftZ * side + forwardZ * forward;
             for (int drop = 0; drop < 2; drop++) {
-                double vx = (level.random.nextDouble() - 0.5) * 0.04;
-                double vz = (level.random.nextDouble() - 0.5) * 0.04;
+                double vx = (level.getRandom().nextDouble() - 0.5) * 0.04;
+                double vz = (level.getRandom().nextDouble() - 0.5) * 0.04;
                 level.sendParticles(BLOOD, x, y, z, 0, vx, -0.12, vz, 1.0);
             }
         }
     }
 
     @SubscribeEvent
-    public static void onInteract(PlayerInteractEvent event) {
-        if (event.isCancelable() && isDown(event.getEntity())) event.setCanceled(true);
+    public static boolean onInteract(PlayerInteractEvent.EntityInteractSpecific event) {
+        return cannotInteract(event.getEntity());
     }
 
     @SubscribeEvent
-    public static void onBreak(BlockEvent.BreakEvent event) {
-        if (isDown(event.getPlayer())) event.setCanceled(true);
+    public static boolean onInteract(PlayerInteractEvent.RightClickBlock event) {
+        return cannotInteract(event.getEntity());
+    }
+
+    @SubscribeEvent
+    public static boolean onInteract(PlayerInteractEvent.RightClickItem event) {
+        return cannotInteract(event.getEntity());
+    }
+
+    @SubscribeEvent
+    public static boolean onInteract(PlayerInteractEvent.LeftClickBlock event) {
+        return cannotInteract(event.getEntity());
+    }
+
+    private static boolean cannotInteract(Player player) {
+        return isDown(player) || HunterPossession.isPossessed(player.getUUID())
+            || (player instanceof ServerPlayer && BloodCurse.isCursed(player.getUUID()));
+    }
+
+    @SubscribeEvent
+    public static boolean onBreak(BlockEvent.BreakEvent event) {
+        return isDown(event.getPlayer());
     }
 
     @SubscribeEvent

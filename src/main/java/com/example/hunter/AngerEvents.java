@@ -3,16 +3,15 @@ package com.example.hunter;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.Animal;
-import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.eventbus.api.listener.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-@Mod.EventBusSubscriber(modid = "hunter", bus = Mod.EventBusSubscriber.Bus.FORGE)
+@Mod.EventBusSubscriber(modid = "hunter")
 public final class AngerEvents {
     static final int ADULT_POINTS = 1;
     static final int BABY_POINTS = 2;
@@ -22,11 +21,11 @@ public final class AngerEvents {
 
     @SubscribeEvent
     public static void onCreatureKilled(LivingDeathEvent event) {
-        if (event.getEntity().level().isClientSide) {
+        if (event.getEntity().level().isClientSide()) {
             return;
         }
         if (!(event.getSource().getEntity() instanceof ServerPlayer killer)
-                || killer instanceof FakePlayer) {
+                || killer.level().getServer().getPlayerList().getPlayer(killer.getUUID()) != killer) {
             return;
         }
         // The god killing animals shouldn't anger himself
@@ -44,14 +43,14 @@ public final class AngerEvents {
         } else {
             return;
         }
-        AngerData.get(killer.server).addPlayerPoints(points);
+        AngerData.get(killer.level().getServer()).addPlayerPoints(points);
     }
 
     @SubscribeEvent
     public static void onItemSmelted(PlayerEvent.ItemSmeltedEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)
-                || player.level().isClientSide
-                || player instanceof FakePlayer
+                || player.level().isClientSide()
+                || player.level().getServer().getPlayerList().getPlayer(player.getUUID()) != player
                 || HunterManager.isHunter(player.getUUID())) {
             return;
         }
@@ -61,9 +60,9 @@ public final class AngerEvents {
                 || smelted.is(Items.GOLD_INGOT)
                 || smelted.is(Items.COPPER_INGOT)
                 || smelted.is(Items.NETHERITE_SCRAP)) {
-            AngerData.get(player.server).addSmeltedOres(smelted.getCount());
-        } else if (smelted.getItem().isEdible()) {
-            AngerData.get(player.server).addCookedFood(smelted.getCount());
+            AngerData.get(player.level().getServer()).addSmeltedOres(smelted.getCount());
+        } else if (smelted.has(net.minecraft.core.component.DataComponents.FOOD)) {
+            AngerData.get(player.level().getServer()).addCookedFood(smelted.getCount());
         }
     }
 

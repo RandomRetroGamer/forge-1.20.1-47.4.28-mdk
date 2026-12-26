@@ -9,14 +9,12 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageTypes;
-import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
-import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.eventbus.api.listener.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid = "hunter")
@@ -34,7 +32,7 @@ public final class BloodCurse {
     }
 
     private static boolean eligible(ServerPlayer player) {
-        return player != null && !(player instanceof FakePlayer) && player.isAlive()
+        return player != null && player.level().getServer().getPlayerList().getPlayer(player.getUUID()) == player && player.isAlive()
             && !player.isRemoved() && !player.isSpectator() && !player.isCreative()
             && !HunterManager.isHunter(player.getUUID()) && !HunterPossession.isPossessed(player.getUUID());
     }
@@ -45,7 +43,7 @@ public final class BloodCurse {
                 "Choose a living, uncursed Survival or Adventure player who isn't a Hunter or possessed."));
             return false;
         }
-        if (!caster.server.isPvpAllowed()) {
+        if (!caster.level().isPvpAllowed()) {
             caster.sendSystemMessage(Component.literal("Blood Curse requires PvP."));
             return false;
         }
@@ -67,7 +65,7 @@ public final class BloodCurse {
             tester.sendSystemMessage(Component.literal("Your team rules prevent PvP with that player."));
             return false;
         }
-        if (tester.serverLevel() != player.serverLevel() || !player.hasLineOfSight(tester)) {
+        if (tester.level() != player.level() || !player.hasLineOfSight(tester)) {
             tester.sendSystemMessage(Component.literal("Stand in sight of that player in the same dimension."));
             return false;
         }
@@ -81,7 +79,7 @@ public final class BloodCurse {
         if (!HunterManager.isHunter(hunter.getUUID()) || !canStart(hunter, player)) return;
         ServerPlayer quarry = null;
         double best = Double.POSITIVE_INFINITY;
-        for (ServerPlayer other : player.serverLevel().players()) {
+        for (ServerPlayer other : player.level().players()) {
             if (other == player || !eligible(other) || !other.canHarmPlayer(player)) continue;
             double distance = player.distanceToSqr(other);
             if (distance <= best && player.hasLineOfSight(other)) {
@@ -93,7 +91,7 @@ public final class BloodCurse {
             hunter.sendSystemMessage(Component.literal("That player cannot see an eligible PvP target. No anger spent."));
             return;
         }
-        if (!AngerData.get(hunter.server).trySpend(COST)) {
+        if (!AngerData.get(hunter.level().getServer()).trySpend(COST)) {
             hunter.sendSystemMessage(Component.literal("Blood Curse needs " + COST + " anger points."));
             return;
         }
@@ -104,7 +102,7 @@ public final class BloodCurse {
     }
 
     private static void start(ServerPlayer caster, ServerPlayer player, ServerPlayer quarry) {
-        long deadline = caster.server.overworld().getGameTime() + SECONDS * 20L;
+        long deadline = caster.level().getServer().overworld().getGameTime() + SECONDS * 20L;
         ACTIVE.put(player.getUUID(), new Curse(caster.getUUID(), quarry.getUUID(), deadline));
         player.stopRiding();
         player.stopUsingItem();
@@ -116,15 +114,15 @@ public final class BloodCurse {
     }
 
     @SubscribeEvent
-    public static void tick(TickEvent.ServerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || ACTIVE.isEmpty()) return;
-        MinecraftServer server = event.getServer();
+    public static void tick(TickEvent.ServerTickEvent.Post event) {
+        if (ACTIVE.isEmpty()) return;
+        MinecraftServer server = event.server();
         long now = server.overworld().getGameTime();
         ACTIVE.forEach((id, curse) -> {
             ServerPlayer player = server.getPlayerList().getPlayer(id);
             ServerPlayer quarry = server.getPlayerList().getPlayer(curse.quarry());
             if (now >= curse.deadline() || !eligible(player) || MadGodLimbs.isDown(player) || !eligible(quarry)
-                    || player.serverLevel() != quarry.serverLevel() || !quarry.canHarmPlayer(player)) {
+                    || player.level() != quarry.level() || !quarry.canHarmPlayer(player)) {
                 finish(server, id, curse);
                 return;
             }
@@ -134,14 +132,14 @@ public final class BloodCurse {
                 HunterNetwork.sendBloodCurse(player, quarry);
             }
             if (remaining % 20 == 0) {
-                player.displayClientMessage(Component.literal("Blood Curse | " + quarry.getScoreboardName()
+                player.sendSystemMessage(Component.literal("Blood Curse | " + quarry.getScoreboardName()
                     + " | " + remaining / 20 + "s | Voice silenced"), true);
             }
             // Client input steers the chase; only the server decides when a hit is legal.
-            if (player.getAttackStrengthScale(0.5F) >= 1.0F && player.canReach(quarry, 0)
+            if (player.getAttackStrengthScale(0.5F) >= 1.0F && player.isWithinEntityInteractionRange(quarry, 0)
                     && player.hasLineOfSight(quarry)) {
                 player.attack(quarry);
-                player.swing(InteractionHand.MAIN_HAND, true);
+                player.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
                 if (!player.isAlive() || !quarry.isAlive()) finish(server, id, curse);
             }
         });
@@ -152,7 +150,7 @@ public final class BloodCurse {
         ServerPlayer player = server.getPlayerList().getPlayer(id);
         if (player != null && !player.hasDisconnected()) {
             HunterNetwork.sendBloodCurse(player, null);
-            player.displayClientMessage(Component.literal("Blood Curse lifted. Voice restored."), true);
+            player.sendSystemMessage(Component.literal("Blood Curse lifted. Voice restored."), true);
         }
         ServerPlayer hunter = server.getPlayerList().getPlayer(curse.caster());
         if (hunter != null) hunter.sendSystemMessage(Component.literal("Blood Curse ended for "
@@ -164,7 +162,7 @@ public final class BloodCurse {
         if (!(event.getEntity() instanceof ServerPlayer leaving)) return;
         ACTIVE.forEach((id, curse) -> {
             if (id.equals(leaving.getUUID()) || curse.quarry().equals(leaving.getUUID())) {
-                finish(leaving.server, id, curse);
+                finish(leaving.level().getServer(), id, curse);
             }
         });
     }
@@ -186,16 +184,10 @@ public final class BloodCurse {
     }
 
     @SubscribeEvent
-    public static void onAttack(AttackEntityEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+    public static boolean onAttack(AttackEntityEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return false;
         Curse curse = ACTIVE.get(player.getUUID());
-        if (curse != null && !curse.quarry().equals(event.getTarget().getUUID())) event.setCanceled(true);
-    }
-
-    @SubscribeEvent
-    public static void onInteract(PlayerInteractEvent event) {
-        if (event.isCancelable() && event.getEntity() instanceof ServerPlayer player
-                && isCursed(player.getUUID())) event.setCanceled(true);
+        return curse != null && !curse.quarry().equals(event.getTarget().getUUID());
     }
 
     private BloodCurse() {}

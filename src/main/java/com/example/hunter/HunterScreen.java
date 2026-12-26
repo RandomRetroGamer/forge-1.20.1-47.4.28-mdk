@@ -2,7 +2,7 @@ package com.example.hunter;
 
 import java.util.List;
 import java.util.UUID;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -113,57 +113,57 @@ public class HunterScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        renderBackground(graphics);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX(), mouseY = graphics.mouseY();
         int left = panelLeft(), top = panelTop(), right = left + panelWidth(), bottom = top + panelHeight();
         graphics.fill(left - 2, top - 2, right + 2, bottom + 2, 0xB0000000);
         graphics.fill(left, top, right, bottom, 0xF0141B27);
         graphics.fill(left, top, right, top + 2, 0xFF58B7C7);
-        graphics.drawCenteredString(font, title, width / 2, top + 10, 0xFFFFFFFF);
-        graphics.drawCenteredString(font, "Anger: " + points, width / 2, top + 27, 0xFFE8A04A);
+        graphics.centeredText(font, title, width / 2, top + 10, 0xFFFFFFFF);
+        graphics.centeredText(font, "Anger: " + points, width / 2, top + 27, 0xFFE8A04A);
         if (tab == Tab.VISIBILITY) {
-            graphics.drawString(font, currentSetting(), left + 16, top + 76, 0xFFB7C8D8);
-            graphics.drawString(font, "Or choose one player who can see you:", left + 16, top + 122, 0xFFE0E8F0);
+            graphics.text(font, currentSetting(), left + 16, top + 76, 0xFFB7C8D8);
+            graphics.text(font, "Or choose one player who can see you:", left + 16, top + 122, 0xFFE0E8F0);
         } else if (tab == Tab.PLAYERS && targetAction == HunterNetwork.MODE_BLOOD_CURSE) {
-            graphics.drawString(font, "Blood Curse: choose the attacker (" + BloodCurse.COST + " pts)",
+            graphics.text(font, "Blood Curse: choose the attacker (" + BloodCurse.COST + " pts)",
                 left + 16, top + 104, 0xFFFF8888);
-            graphics.drawString(font, "Hunts the nearest visible PvP target.",
+            graphics.text(font, "Hunts the nearest visible PvP target.",
                 left + 16, top + 118, 0xFFE0E8F0);
-            graphics.drawString(font, "Ends on death or after " + BloodCurse.SECONDS + " seconds.",
+            graphics.text(font, "Ends on death or after " + BloodCurse.SECONDS + " seconds.",
                 left + 16, top + 132, 0xFFB7C8D8);
         } else if (tab == Tab.PLAYERS) {
-            graphics.drawString(font, "Player abilities", left + 16, top + 76, 0xFFB7C8D8);
+            graphics.text(font, "Player abilities", left + 16, top + 76, 0xFFB7C8D8);
             String hint = targetAction == -1 ? "Select an ability above, then choose a player." :
                 targetAction == HunterNetwork.MODE_POSSESS ? "Choose a player to take over:" :
                 targetAction == HunterNetwork.MODE_LIGHTNING ? "Choose a player to strike:" : "Choose a player for the hunt:";
-            graphics.drawString(font, hint, left + 16, top + 199, 0xFFE0E8F0);
+            graphics.text(font, hint, left + 16, top + 199, 0xFFE0E8F0);
         
         } else if (tab == Tab.WORLD) {
-            graphics.drawString(font, "Set time (5 anger points each)", left + 16, top + 82, 0xFFE0E8F0);
-            graphics.drawString(font, "Chunk deletion", left + 16, top + 139, 0xFFE0E8F0);
-            graphics.drawString(font, "Clears blocks and non-player entities in your current chunk.", left + 16, top + 181, 0xFFB7C8D8);
-            graphics.drawString(font, "Players are preserved; the chunk remains empty afterward.", left + 16, top + 197, 0xFFB7C8D8);
+            graphics.text(font, "Set time (5 anger points each)", left + 16, top + 82, 0xFFE0E8F0);
+            graphics.text(font, "Chunk deletion", left + 16, top + 139, 0xFFE0E8F0);
+            graphics.text(font, "Clears blocks and non-player entities in your current chunk.", left + 16, top + 181, 0xFFB7C8D8);
+            graphics.text(font, "Players are preserved; the chunk remains empty afterward.", left + 16, top + 197, 0xFFB7C8D8);
         } else {
-            graphics.drawString(font, "Fog fades in near the edge of your aura.", left + 16, top + 155, 0xFFB7C8D8);
-            graphics.drawString(font, "Range: " + HunterMod.FOG_RANGE + " blocks. No anger cost.", left + 16, top + 171, 0xFFB7C8D8);
+            graphics.text(font, "Fog fades in near the edge of your aura.", left + 16, top + 155, 0xFFB7C8D8);
+            graphics.text(font, "Range: " + HunterMod.FOG_RANGE + " blocks. No anger cost.", left + 16, top + 171, 0xFFB7C8D8);
         }
         if (showPlayers()) {
             int rowTop = listTop(), rowBottom = listBottom();
             graphics.fill(left + 14, rowTop - 2, right - 14, rowBottom, 0xFF0D121B);
-            if (players.isEmpty()) graphics.drawCenteredString(font, "No other players are online", width / 2, rowTop + 10, 0xFF9BAAB9);
+            if (players.isEmpty()) graphics.centeredText(font, "No other players are online", width / 2, rowTop + 10, 0xFF9BAAB9);
             for (int row = 0; row < visibleRowCount() && firstVisiblePlayer + row < players.size(); row++) {
                 HunterNetwork.PlayerOption player = players.get(firstVisiblePlayer + row);
                 int y = rowTop + row * ROW_HEIGHT;
                 boolean selected = tab == Tab.VISIBILITY && !visibleToEveryone && player.id().equals(chosen);
                 boolean hovered = mouseX >= left + 18 && mouseX <= right - 18 && mouseY >= y && mouseY < y + ROW_HEIGHT - 2;
                 graphics.fill(left + 18, y, right - 18, y + ROW_HEIGHT - 2, selected ? 0xFF24493E : hovered ? 0xFF283749 : 0xFF1A2431);
-                graphics.drawString(font, player.name() + (selected ? "  [current]" : ""), left + 28, y + 6, selected ? 0xFF8FE0B3 : 0xFFE0E8F0);
-                graphics.drawString(font, ">", right - 34, y + 5, 0xFF7F9AAF);
+                graphics.text(font, player.name() + (selected ? "  [current]" : ""), left + 28, y + 6, selected ? 0xFF8FE0B3 : 0xFFE0E8F0);
+                graphics.text(font, ">", right - 34, y + 5, 0xFF7F9AAF);
             }
-            if (firstVisiblePlayer > 0) graphics.drawCenteredString(font, "^", right - 24, rowTop + 2, 0xFF9BAAB9);
-            if (firstVisiblePlayer + visibleRowCount() < players.size()) graphics.drawCenteredString(font, "v", right - 24, rowBottom - 12, 0xFF9BAAB9);
+            if (firstVisiblePlayer > 0) graphics.centeredText(font, "^", right - 24, rowTop + 2, 0xFF9BAAB9);
+            if (firstVisiblePlayer + visibleRowCount() < players.size()) graphics.centeredText(font, "v", right - 24, rowBottom - 12, 0xFF9BAAB9);
         }
-        super.render(graphics, mouseX, mouseY, partialTick);
+        super.extractRenderState(graphics);
     }
 
     private String currentSetting() {
@@ -183,7 +183,9 @@ public class HunterScreen extends Screen {
     }
     private boolean showPlayers() { return tab == Tab.VISIBILITY || (tab == Tab.PLAYERS && targetAction != -1); }
     @Override
-    public boolean mouseClicked(double x, double y, int button) {
+    public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {
+        double x = event.x(), y = event.y();
+        int button = event.button();
         if (showPlayers() && button == 0 && x >= panelLeft() + 18 && x <= panelLeft() + panelWidth() - 18 && y >= listTop() && y < listBottom()) {
             int row = (int) (y - listTop()) / ROW_HEIGHT, index = firstVisiblePlayer + row;
             if (row < visibleRowCount() && index < players.size()) {
@@ -191,15 +193,15 @@ public class HunterScreen extends Screen {
                 return true;
             }
         }
-        return super.mouseClicked(x, y, button);
+        return super.mouseClicked(event, doubleClick);
     }
     @Override
-    public boolean mouseScrolled(double x, double y, double delta) {
+    public boolean mouseScrolled(double x, double y, double horizontal, double delta) {
         if (showPlayers() && x >= panelLeft() && x <= panelLeft() + panelWidth() && y >= listTop() && y <= listBottom() && players.size() > visibleRowCount()) {
             firstVisiblePlayer = Math.max(0, Math.min(players.size() - visibleRowCount(), firstVisiblePlayer - (int) Math.signum(delta)));
             return true;
         }
-        return super.mouseScrolled(x, y, delta);
+        return super.mouseScrolled(x, y, horizontal, delta);
     }
     private int visibleRowCount() { return Math.max(0, (listBottom() - listTop()) / ROW_HEIGHT); }
     private int panelWidth() { return Math.min(PANEL_WIDTH, width - 32); }

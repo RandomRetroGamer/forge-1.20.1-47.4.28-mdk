@@ -15,22 +15,22 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.eventbus.api.listener.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-@Mod.EventBusSubscriber(modid = "hunter", bus = Mod.EventBusSubscriber.Bus.FORGE)
+@Mod.EventBusSubscriber(modid = "hunter")
 public final class HunterAuraEvents {
     private static final int TRAIL_PARTICLES_PER_STEP = 12;
     private static final int TRAIL_SMOKE_PARTICLES_PER_STEP = 16;
     private static final ParticleOptions BLACK_DUST =
-        new BlockParticleOption(ParticleTypes.FALLING_DUST, Blocks.BLACK_CONCRETE.defaultBlockState());
+        new BlockParticleOption(ParticleTypes.FALLING_DUST, Blocks.CONCRETE.pick(net.minecraft.world.item.DyeColor.BLACK).defaultBlockState());
     private static final ParticleOptions TRAIL_SMOKE = ParticleTypes.LARGE_SMOKE;
     private static final Map<UUID, LastTrailPosition> LAST_TRAIL_POSITIONS = new HashMap<>();
 
     @SubscribeEvent
-    public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || event.player.level().isClientSide
-                || !(event.player instanceof ServerPlayer player)) {
+    public static void onPlayerTick(TickEvent.PlayerTickEvent.Post event) {
+        if (event.player().level().isClientSide()
+                || !(event.player() instanceof ServerPlayer player)) {
             return;
         }
 
@@ -54,7 +54,7 @@ public final class HunterAuraEvents {
         }
 
         if (player.onGround()) {
-            ServerLevel level = player.serverLevel();
+            ServerLevel level = player.level();
             BlockPos trailBlock = player.blockPosition().below();
             LastTrailPosition previous = LAST_TRAIL_POSITIONS.get(playerId);
             boolean enteredBlock = previous == null
@@ -86,12 +86,12 @@ public final class HunterAuraEvents {
             level.sendParticles(p, x, y, z, count, dx, dy, dz, speed);
             return;
         }
-        level.sendParticles(hunter, p, false, x, y, z, count, dx, dy, dz, speed);
+        level.sendParticles(hunter, p, false, false, x, y, z, count, dx, dy, dz, speed);
         UUID chosenId = HunterManager.chosenFor(hunter.getUUID());
         if (chosenId != null) {
-            ServerPlayer chosen = hunter.server.getPlayerList().getPlayer(chosenId);
-            if (chosen != null && chosen.serverLevel() == level) {
-                level.sendParticles(chosen, p, false, x, y, z, count, dx, dy, dz, speed);
+            ServerPlayer chosen = hunter.level().getServer().getPlayerList().getPlayer(chosenId);
+            if (chosen != null && chosen.level() == level) {
+                level.sendParticles(chosen, p, false, false, x, y, z, count, dx, dy, dz, speed);
             }
         }
     }
@@ -107,8 +107,8 @@ public final class HunterAuraEvents {
     }
 
     @SubscribeEvent
-    public static void onLevelTick(TickEvent.LevelTickEvent event) {
-        if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel level
+    public static void onLevelTick(TickEvent.LevelTickEvent.Post event) {
+        if (event.level() instanceof ServerLevel level
                 && level.getGameTime() % 10 == 0) {
             HunterTrailData trail = HunterTrailData.get(level);
             trail.growCracks(level);

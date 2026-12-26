@@ -2,17 +2,18 @@
   "required": true,
   "minVersion": "0.8",
   "package": "com.example.hunter.mixin",
-  "compatibilityLevel": "JAVA_17",
-  "refmap": "mixins.hunter.refmap.json",
+  "compatibilityLevel": "JAVA_21",
   "mixins": [
     "DownedMovementMixin",
+    "FoodDataAccessor",
     "ChunkMapAccessor",
     "TrackedEntityInvoker",
     "TrackedEntityMixin"
   ],
   "client": [
+    "StareMouseMixin",
     "LimbArmorMixin",
-    "LimbHeldItemMixin",
+    "AvatarRendererMixin",
     "CursedSkyMixin",
     "CursedSkylightMixin"
   ],

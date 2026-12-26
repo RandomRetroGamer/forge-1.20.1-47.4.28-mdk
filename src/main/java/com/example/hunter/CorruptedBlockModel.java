@@ -5,45 +5,47 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.block.BlockModelShaper;
-import net.minecraft.client.renderer.block.model.BakedQuad;
-import net.minecraft.client.renderer.block.model.BlockElementFace;
-import net.minecraft.client.renderer.block.model.BlockFaceUV;
-import net.minecraft.client.renderer.block.model.FaceBakery;
-import net.minecraft.client.resources.model.BakedModel;
-import net.minecraft.client.resources.model.BlockModelRotation;
+import com.mojang.blaze3d.platform.Transparency;
+import com.mojang.math.Quadrant;
+import net.minecraft.client.renderer.block.dispatch.BlockModelRotation;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.resources.model.ModelBaker;
+import net.minecraft.client.resources.model.cuboid.CuboidFace;
+import net.minecraft.client.resources.model.cuboid.FaceBakery;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.client.resources.model.sprite.Material;
 import net.minecraft.core.Direction;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraftforge.client.model.BakedModelWrapper;
-import net.minecraftforge.client.model.data.ModelData;
 import org.joml.Vector3f;
+import org.joml.Vector3fc;
 
 /** A torn, solid skin. Bake once per resource reload, not once per infected block. */
-final class CorruptedBlockModel extends BakedModelWrapper<BakedModel> {
+final class CorruptedBlockModel implements BlockStateModel {
     private static final int VARIANTS = 32;
-    private final Map<Direction, List<List<BakedQuad>>> faces = new EnumMap<>(Direction.class);
+    private static final ModelBaker.Interner INTERNER = new ModelBaker.Interner() {
+        public Vector3fc vector(Vector3fc vector) { return vector; }
+        public BakedQuad.MaterialInfo materialInfo(BakedQuad.MaterialInfo info) { return info; }
+    };
 
-    static void replace(Map<ResourceLocation, BakedModel> models) {
-        BlockState state = HunterMod.CORRUPTED_BLOCK.get().defaultBlockState();
-        models.computeIfPresent(BlockModelShaper.stateToModelLocation(state),
-            (id, original) -> new CorruptedBlockModel(original, id, state));
+    private final BlockStateModel original;
+    private final List<Crust> variants = new ArrayList<>(VARIANTS);
+
+    static void replace(Map<BlockState, BlockStateModel> models) {
+        models.computeIfPresent(HunterMod.CORRUPTED_BLOCK.get().defaultBlockState(),
+            (state, original) -> new CorruptedBlockModel(original));
     }
 
-    private CorruptedBlockModel(BakedModel original, ResourceLocation id, BlockState state) {
-        super(original);
-        FaceBakery bakery = new FaceBakery();
-        // Sample just the opaque ink in the middle of the old sprite, not its square border.
-        BlockElementFace ink = new BlockElementFace(null, -1, "#particle",
-            new BlockFaceUV(new float[]{5, 5, 7, 7}, 0));
+    private CorruptedBlockModel(BlockStateModel original) {
+        this.original = original;
+        var ink = new CuboidFace.UVs(5, 5, 7, 7);
+        var material = BakedQuad.MaterialInfo.of(original.particleMaterial(), Transparency.NONE, -1, null, 0);
+        for (int i = 0; i < VARIANTS; i++) variants.add(new Crust(new EnumMap<>(Direction.class), original.particleMaterial()));
         Random random = new Random(0xDE1E7EL);
         for (Direction side : Direction.values()) {
-            var base = original.getQuads(state, side, RandomSource.create(0), ModelData.EMPTY, null);
-            List<List<BakedQuad>> variants = new ArrayList<>(VARIANTS);
-            for (int i = 0; i < VARIANTS; i++) {
-                List<BakedQuad> quads = new ArrayList<>(base);
+            for (Crust variant : variants) {
+                List<BakedQuad> quads = new ArrayList<>();
                 RimCorruption.crust(random, side == Direction.UP, (x, y, z, w, h, d) -> {
                     Vector3f a = point(side, x - w / 2, y - h / 2, z - d / 2);
                     Vector3f b = point(side, x + w / 2, y + h / 2, z + d / 2);
@@ -51,13 +53,12 @@ final class CorruptedBlockModel extends BakedModelWrapper<BakedModel> {
                     Vector3f to = a.max(b);
                     for (Direction normal : Direction.values()) {
                         if (normal == side.getOpposite() && y <= h / 2) continue;
-                        quads.add(bakery.bakeQuad(from, to, ink, original.getParticleIcon(ModelData.EMPTY),
-                            normal, BlockModelRotation.X0_Y0, null, false, id));
+                        quads.add(FaceBakery.bakeQuad(INTERNER, from, to, ink, Quadrant.R0,
+                            material, normal, BlockModelRotation.IDENTITY, null));
                     }
                 });
-                variants.add(List.copyOf(quads));
+                variant.faces.put(side, List.copyOf(quads));
             }
-            faces.put(side, variants);
         }
     }
 
@@ -68,14 +69,18 @@ final class CorruptedBlockModel extends BakedModelWrapper<BakedModel> {
     }
 
     @Override
-    public List<BakedQuad> getQuads(BlockState state, Direction side, RandomSource random,
-            ModelData data, RenderType type) {
-        // The chunk builder seeds this RNG by position and culls each entire hidden face.
-        return side == null ? List.of() : faces.get(side).get(random.nextInt(VARIANTS));
+    public void collectParts(RandomSource random, List<BlockStateModelPart> output) {
+        original.collectParts(random, output);
+        output.add(variants.get(random.nextInt(VARIANTS)));
     }
 
-    @Override
-    public List<BakedQuad> getQuads(BlockState state, Direction side, RandomSource random) {
-        return getQuads(state, side, random, ModelData.EMPTY, null);
+    @Override public Material.Baked particleMaterial() { return original.particleMaterial(); }
+    @Override public int materialFlags() { return original.materialFlags(); }
+
+    private record Crust(Map<Direction, List<BakedQuad>> faces, Material.Baked particleMaterial)
+            implements BlockStateModelPart {
+        @Override public List<BakedQuad> getQuads(Direction side) { return side == null ? List.of() : faces.get(side); }
+        @Override public boolean useAmbientOcclusion() { return false; }
+        @Override public int materialFlags() { return 0; }
     }
 }
