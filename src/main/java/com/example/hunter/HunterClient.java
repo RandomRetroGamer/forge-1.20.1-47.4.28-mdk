@@ -569,14 +569,27 @@ public final class HunterClient {
     }
 
     public static boolean isStareLocked() {
-        return stareLocked && bloodQuarry == null;
+        Minecraft minecraft = Minecraft.getInstance();
+        return stareLocked && bloodQuarry == null && stareIntensity > 0 && stareHunterId != null
+            && minecraft.player != null && minecraft.level != null
+            && minecraft.getCameraEntity() == minecraft.player
+            && minecraft.level.getEntity(stareHunterId) instanceof LivingEntity hunter
+            && hunter.isAlive() && minecraft.player.isAlive()
+            && minecraft.player.distanceToSqr(hunter) <= HunterMod.STARE_RANGE * HunterMod.STARE_RANGE
+            && MadGodStare.isLookingAt(minecraft.player, hunter)
+            && MadGodStare.canSee(minecraft.player, MadGodStare.eyes(hunter));
+    }
+
+    public static double stareMouseScale() {
+        // Always retain at least 40% of mouse input, even at full curse strength.
+        return isStareLocked() ? 0.6D - 0.2D * stareIntensity : 1.0D;
     }
 
     private static void updateStareLock(Minecraft minecraft) {
         stareLocked = stareIntensity > 0 && stareHunterId != null && bloodQuarry == null
             && minecraft.player != null && minecraft.level != null && minecraft.getCameraEntity() == minecraft.player
             && minecraft.level.getEntity(stareHunterId) instanceof LivingEntity hunter
-            && MadGodStare.focus(minecraft.player, hunter);
+            && MadGodStare.focus(minecraft.player, hunter, stareIntensity);
     }
 
     public static void openHunterScreen(List<HunterNetwork.PlayerOption> players, UUID chosen,
@@ -657,7 +670,8 @@ public final class HunterClient {
         }
         stareIntensity = Math.max(0.0F, Math.min(1.0F, intensity));
         stareHunterId = hunterId;
-        updateStareLock(minecraft);
+        // Camera pull runs only on client ticks, not additionally on packet arrival.
+        if (stareIntensity <= 0.0F || hunterId == null) stareLocked = false;
         MadGodScreaming.tick(minecraft, stareCue == StareCue.SCREAM ? stareIntensity : 0.0F);
     }
 
