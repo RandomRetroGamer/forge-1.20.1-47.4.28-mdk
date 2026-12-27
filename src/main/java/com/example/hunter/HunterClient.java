@@ -130,6 +130,7 @@ public final class HunterClient {
     private static float stareZoom;
     private static UUID stareHunterId;
     private static boolean stareLocked;
+    private static double resistedYaw, resistedPitch;
     private static UUID bloodQuarry;
     private static Vec3 bloodDestination = Vec3.ZERO;
 
@@ -580,16 +581,22 @@ public final class HunterClient {
             && MadGodStare.canSee(minecraft.player, MadGodStare.eyes(hunter));
     }
 
-    public static double stareMouseScale() {
-        // Heavy resistance immediately, tightening to 12% input at full strength.
-        return isStareLocked() ? MadGodStare.mouseScale(stareIntensity) : 1.0D;
+    public static double stareMouseScale(double yaw, double pitch) {
+        if (!isStareLocked()) return 1.0D;
+        // Vanilla turn inputs are 0.15 degrees per unit, after sensitivity.
+        resistedYaw += yaw * 0.15D;
+        resistedPitch += pitch * 0.15D;
+        return MadGodStare.mouseScale(stareIntensity, Math.hypot(resistedYaw, resistedPitch));
     }
 
     private static void updateStareLock(Minecraft minecraft) {
+        resistedYaw *= 0.86D;
+        resistedPitch *= 0.86D;
         stareLocked = stareIntensity > 0 && stareHunterId != null && bloodQuarry == null
             && minecraft.player != null && minecraft.level != null && minecraft.getCameraEntity() == minecraft.player
             && minecraft.level.getEntity(stareHunterId) instanceof LivingEntity hunter
             && MadGodStare.focus(minecraft.player, hunter, stareIntensity);
+        if (!stareLocked) resistedYaw = resistedPitch = 0;
     }
 
     public static void openHunterScreen(List<HunterNetwork.PlayerOption> players, UUID chosen,
@@ -669,6 +676,7 @@ public final class HunterClient {
             }
         }
         stareIntensity = Math.max(0.0F, Math.min(1.0F, intensity));
+        if (hunterId == null || !hunterId.equals(stareHunterId)) resistedYaw = resistedPitch = 0;
         stareHunterId = hunterId;
         // Camera pull runs only on client ticks, not additionally on packet arrival.
         if (stareIntensity <= 0.0F || hunterId == null) stareLocked = false;

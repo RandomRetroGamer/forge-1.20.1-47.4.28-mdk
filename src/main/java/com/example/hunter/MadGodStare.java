@@ -14,6 +14,7 @@ final class MadGodStare {
     static final double RENDER_ORIGIN_Y = 1.501D;
     static final float HEAD_PIVOT_Y = -15.0F;
     static final float FACE_Z = -1.25F;
+    static final float HOLD_ANGLE = 55.0F;
 
     private MadGodStare() {}
 
@@ -39,11 +40,14 @@ final class MadGodStare {
     static boolean isWithinHold(Player viewer, LivingEntity hunter) {
         Vec3 delta = eyes(hunter).subtract(viewer.getEyePosition());
         return delta.lengthSqr() > 1.0E-10
-            && viewer.getLookAngle().dot(delta.normalize()) >= Math.cos(Math.toRadians(35.0D));
+            && viewer.getLookAngle().dot(delta.normalize()) >= Math.cos(Math.toRadians(HOLD_ANGLE));
     }
 
-    static double mouseScale(float intensity) {
-        return 0.24D - 0.12D * Math.clamp(intensity, 0.0F, 1.0F);
+    static double mouseScale(float intensity, double sustainedTurn) {
+        double grip = 0.14D - 0.06D * Math.clamp(intensity, 0.0F, 1.0F);
+        // A consistent sweep gradually regains leverage; small corrections do not.
+        double leverage = Math.clamp((sustainedTurn - 25.0D) / 100.0D, 0.0D, 1.0D);
+        return grip + (0.8D - grip) * leverage;
     }
 
     // Cover, range and a decisive turn beyond the hold cone still release the player.
@@ -65,10 +69,10 @@ final class MadGodStare {
     }
 
     static float pullRotation(float current, float target, float intensity) {
-        // Strong from first contact, rising to 120 degrees/second at full strength.
+        // Bounded even at full strength so deliberate input can outrun it.
         float strength = Math.clamp(intensity, 0.0F, 1.0F);
-        float maxStep = 3.0F + 3.0F * strength;
-        float offset = Mth.wrapDegrees(target - current) * (0.45F + 0.2F * strength);
+        float maxStep = 8.0F + 4.0F * strength;
+        float offset = Mth.wrapDegrees(target - current) * (0.72F + 0.16F * strength);
         return current + Math.clamp(offset, -maxStep, maxStep);
     }
 
