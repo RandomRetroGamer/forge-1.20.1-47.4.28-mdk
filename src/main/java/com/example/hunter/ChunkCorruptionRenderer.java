@@ -87,7 +87,7 @@ public final class ChunkCorruptionRenderer {
                 PoseStack poses = new PoseStack();
                 poses.translate(x, effect.rimY() - camera.y, z);
                 collector.submitCustomGeometry(poses, RenderTypes.debugFilledBox(), (pose, vertices) ->
-                    effect.pattern().draw(boxes(pose, vertices), charge, reveal, (tick & 4095) + partialTick, distanceSq < 64 * 64));
+                    effect.pattern().draw(boxes(pose, vertices, 0xFF000000), charge, reveal, (tick & 4095) + partialTick, distanceSq < 64 * 64));
             });
         }
         // Only animate nearby sampled faces, never scan the thousands of blocks in the walls.
@@ -109,7 +109,7 @@ public final class ChunkCorruptionRenderer {
                 poses.translate(sprout.x(), 0.5, sprout.z());
                 if (sprout.turn()) poses.rotateDegrees(Axis.YP, 90);
                 collector.submitCustomGeometry(poses, RenderTypes.debugFilledBox(), (pose, vertices) ->
-                    RimCorruption.sprout(boxes(pose, vertices), age, sprout.height(), sprout.reach()));
+                    RimCorruption.sprout(boxes(pose, vertices, 0xFF000000), age, sprout.height(), sprout.reach()));
             });
         }
     }
@@ -119,12 +119,12 @@ public final class ChunkCorruptionRenderer {
         0, 2, 3, 1, 4, 5, 7, 6, 0, 4, 6, 2, 1, 3, 7, 5, 0, 1, 5, 4, 2, 6, 7, 3
     };
 
-    private static CorruptionPattern.Boxes boxes(PoseStack.Pose pose, VertexConsumer vertices) {
+    static CorruptionPattern.Boxes boxes(PoseStack.Pose pose, VertexConsumer vertices, int color) {
         return (x, y, z, w, h, d) -> {
             for (int corner : CORNERS) {
                 vertices.addVertex(pose, x + ((corner & 1) == 0 ? -w : w) / 2,
                     y + ((corner & 2) == 0 ? -h : h) / 2,
-                    z + ((corner & 4) == 0 ? -d : d) / 2).setColor(0xFF000000);
+                    z + ((corner & 4) == 0 ? -d : d) / 2).setColor(color);
             }
         };
     }

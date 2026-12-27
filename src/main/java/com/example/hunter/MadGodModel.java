@@ -1,6 +1,7 @@
 package com.example.hunter;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.model.EntityModel;
@@ -129,6 +130,26 @@ public class MadGodModel extends EntityModel<LivingEntityRenderState> {
 		left_arm.xRot = Mth.cos(walk + Mth.PI) * limbSwingAmount;
 		right_leg.xRot = Mth.cos(walk + Mth.PI) * limbSwingAmount;
 		left_leg.xRot = Mth.cos(walk) * limbSwingAmount;
+	}
+
+	static void renderAura(float ticks, PoseStack poses, SubmitNodeCollector collector) {
+		// All sprouts use the same material and pose; submit the whole orbit together.
+		float scale = 0.55F;
+		poses.pushPose();
+		poses.scale(scale, -scale, scale);
+		collector.submitCustomGeometry(poses, RenderTypes.debugFilledBox(), (pose, vertices) -> {
+			var boxes = ChunkCorruptionRenderer.boxes(pose, vertices, 0xFFFFFFFF);
+			for (int i = 0; i < 12; i++) {
+				double angle = ticks * 0.022 + i * 2.4;
+				float x = (float) (0.95 * Math.cos(angle) / scale);
+				float y = (float) ((1.25 - i * 0.24 + 0.07 * Math.sin(angle * 2)) / -scale);
+				float z = (float) (0.88 * Math.sin(angle) / scale);
+				float age = (ticks + i * 13) % RimCorruption.LIFETIME;
+				RimCorruption.sprout((dx, dy, dz, w, h, d) ->
+					boxes.draw(x + dx, y + dy, z + dz, w, h, d), age, 0.52F, 0.3F);
+			}
+		});
+		poses.popPose();
 	}
 
 	void renderFirstPersonArm(HumanoidArm side, PoseStack poses, SubmitNodeCollector collector, int light) {

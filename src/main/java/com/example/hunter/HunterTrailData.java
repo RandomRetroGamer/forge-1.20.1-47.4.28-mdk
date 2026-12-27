@@ -26,7 +26,7 @@ public final class HunterTrailData extends SavedData {
         CompoundTag.CODEC.xmap(HunterTrailData::load, data -> data.save(new CompoundTag())), null);
     private static final long TRAIL_DURATION_TICKS = 60;
     private static final long CRACK_DURATION_TICKS = 20 * 30;
-    private static final BlockState TRAIL_STATE = Blocks.CONCRETE.pick(net.minecraft.world.item.DyeColor.BLACK).defaultBlockState();
+    private static final BlockState CRACK_STATE = Blocks.CONCRETE.pick(net.minecraft.world.item.DyeColor.BLACK).defaultBlockState();
     private final Map<BlockPos, RestoreEntry> temporaryBlocks = new HashMap<>();
     private final ArrayDeque<CrackTip> growingCracks = new ArrayDeque<>();
 
@@ -44,7 +44,7 @@ public final class HunterTrailData extends SavedData {
             BlockState originalState = NbtUtils.readBlockState(
                 BuiltInRegistries.BLOCK, block.getCompoundOrEmpty("state")
             );
-            RestoreEntry entry = new RestoreEntry(originalState);
+            RestoreEntry entry = new RestoreEntry(originalState, block.getBooleanOr("corrupted", false) ? HunterMod.CORRUPTED_BLOCK.get().defaultBlockState() : CRACK_STATE);
             ListTag owners = block.getListOrEmpty("owners");
             for (int ownerIndex = 0; ownerIndex < owners.size(); ownerIndex++) {
                 CompoundTag owner = owners.getCompoundOrEmpty(ownerIndex);
@@ -63,6 +63,7 @@ public final class HunterTrailData extends SavedData {
         ListTag blocks = new ListTag();
         temporaryBlocks.forEach((pos, entry) -> {
             CompoundTag block = new CompoundTag();
+            block.putBoolean("corrupted", entry.placedState.is(HunterMod.CORRUPTED_BLOCK.get()));
             block.putLong("pos", pos.asLong());
             block.put("state", NbtUtils.writeBlockState(entry.originalState));
             ListTag owners = new ListTag();
@@ -80,14 +81,18 @@ public final class HunterTrailData extends SavedData {
     }
 
     public boolean blacken(ServerLevel level, BlockPos pos, UUID owner) {
-        return blacken(level, pos, owner, TRAIL_DURATION_TICKS);
+        return blacken(level, pos, owner, TRAIL_DURATION_TICKS, HunterMod.CORRUPTED_BLOCK.get().defaultBlockState());
     }
 
-    private boolean blacken(ServerLevel level, BlockPos pos, UUID owner, long duration) {
+    private boolean blacken(ServerLevel level, BlockPos pos, UUID owner, long duration, BlockState replacement) {
         if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return false;
         BlockPos immutablePos = pos.immutable();
         RestoreEntry existing = temporaryBlocks.get(immutablePos);
-        if (existing != null && level.getBlockState(immutablePos).equals(TRAIL_STATE)) {
+        if (existing != null && level.getBlockState(immutablePos).equals(existing.placedState)) {
+            if (!replacement.equals(CRACK_STATE) && !replacement.equals(existing.placedState)) {
+                if (!level.setBlock(immutablePos, replacement, 3)) return false;
+                existing.placedState = replacement;
+            }
             existing.owners.put(owner, level.getGameTime() + duration);
             setDirty();
             return true;
@@ -104,10 +109,10 @@ public final class HunterTrailData extends SavedData {
             return false;
         }
 
-        RestoreEntry entry = new RestoreEntry(originalState);
+        RestoreEntry entry = new RestoreEntry(originalState, replacement);
         entry.owners.put(owner, level.getGameTime() + duration);
         temporaryBlocks.put(immutablePos, entry);
-        if (!level.setBlock(immutablePos, TRAIL_STATE, 3)) {
+        if (!level.setBlock(immutablePos, replacement, 3)) {
             temporaryBlocks.remove(immutablePos);
             setDirty();
             return false;
@@ -119,7 +124,7 @@ public final class HunterTrailData extends SavedData {
     public boolean startCracks(ServerLevel level, BlockPos feet) {
         UUID crackId = UUID.randomUUID(); // Independent of the hunter's walking trail.
         BlockPos origin = findSurface(level, feet, level.getMinY());
-        if (origin == null || !blacken(level, origin, crackId, CRACK_DURATION_TICKS)) return false;
+        if (origin == null || !blacken(level, origin, crackId, CRACK_DURATION_TICKS, CRACK_STATE)) return false;
 
         double rotation = level.getRandom().nextDouble() * 2 * Math.PI;
         for (int arm = 0; arm < 5; arm++) {
@@ -152,7 +157,7 @@ public final class HunterTrailData extends SavedData {
             int dx = (int) Math.round(Math.cos(heading));
             int dz = (int) Math.round(Math.sin(heading));
             BlockPos next = findSurface(level, tip.pos.offset(dx, 1, dz), tip.pos.getY() - 1);
-            if (next == null || !blacken(level, next, tip.owner, CRACK_DURATION_TICKS)) continue;
+            if (next == null || !blacken(level, next, tip.owner, CRACK_DURATION_TICKS, CRACK_STATE)) continue;
             if (tip.remaining > 1) {
                 growingCracks.add(new CrackTip(next, heading, tip.remaining - 1, tip.main, tip.owner));
             }
@@ -188,6 +193,10 @@ public final class HunterTrailData extends SavedData {
         }
     }
 
+    void makePermanent(BlockPos pos) {
+        if (temporaryBlocks.remove(pos) != null) setDirty();
+    }
+
     public void clearOwner(ServerLevel level, UUID owner) {
         Iterator<Map.Entry<BlockPos, RestoreEntry>> iterator = temporaryBlocks.entrySet().iterator();
         boolean changed = false;
@@ -215,7 +224,7 @@ public final class HunterTrailData extends SavedData {
     private static boolean restoreBlock(ServerLevel level, BlockPos pos, RestoreEntry entry) {
         // Keep the saved entry until the chunk returns rather than loading it for cleanup.
         if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return false;
-        if (level.getBlockState(pos).equals(TRAIL_STATE)) {
+        if (level.getBlockState(pos).equals(entry.placedState)) {
             return level.setBlock(pos, entry.originalState, 3);
         }
         return true;
@@ -223,7 +232,7 @@ public final class HunterTrailData extends SavedData {
 
     private static boolean canTemporarilyReplace(ServerLevel level, BlockPos pos, BlockState state) {
         return !state.isAir()
-            && !state.equals(TRAIL_STATE)
+            && !state.equals(CRACK_STATE) && !state.is(HunterMod.CORRUPTED_BLOCK.get())
             && !state.hasBlockEntity()
             && level.getBlockEntity(pos) == null
             && state.getDestroySpeed(level, pos) >= 0.0F
@@ -235,7 +244,10 @@ public final class HunterTrailData extends SavedData {
         private final BlockState originalState;
         private final Map<UUID, Long> owners = new HashMap<>();
 
-        private RestoreEntry(BlockState originalState) {
+        private BlockState placedState;
+
+        private RestoreEntry(BlockState originalState, BlockState placedState) {
+            this.placedState = placedState;
             this.originalState = originalState;
         }
     }

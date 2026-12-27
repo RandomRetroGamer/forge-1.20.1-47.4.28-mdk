@@ -246,22 +246,27 @@ public class AngerData extends SavedData {
                 int worldZ = originZ + dz;
                 if (!level.hasChunk(worldX >> 4, worldZ >> 4)) continue;
                 int top = level.getHeight(Heightmap.Types.WORLD_SURFACE, worldX, worldZ) - 1;
+                if (top < level.getMinY()) continue;
+                boolean clearedTree = false;
                 // Trees can extend above the ground and across several columns.
                 for (int y = top; y >= level.getMinY(); y--) {
                     pos.set(worldX, y, worldZ);
                     var state = level.getBlockState(pos);
                     if (state.is(BlockTags.LOGS) || state.is(BlockTags.LEAVES)) {
                         clearTree(level, pos.immutable());
+                        clearedTree = true;
                     } else if (!state.isAir() && state.isCollisionShapeFullBlock(level, pos)) {
                         break;
                     }
                 }
-                top = level.getHeight(Heightmap.Types.WORLD_SURFACE, worldX, worldZ) - 1;
+                if (clearedTree) top = level.getHeight(Heightmap.Types.WORLD_SURFACE, worldX, worldZ) - 1;
                 int bottom = distance == 1 ? level.getMinY() : Math.max(level.getMinY(), top - 1);
                 for (int y = top; y >= bottom; y--) {
                     pos.set(worldX, y, worldZ);
                     var state = level.getBlockState(pos);
-                    if (!state.isAir() && !state.is(HunterMod.CORRUPTED_BLOCK.get())
+                    if (state.is(HunterMod.CORRUPTED_BLOCK.get())) {
+                        HunterTrailData.get(level).makePermanent(pos);
+                    } else if (!state.isAir()
                             && !state.hasBlockEntity() && state.getDestroySpeed(level, pos) >= 0) {
                         level.setBlock(pos, HunterMod.CORRUPTED_BLOCK.get().defaultBlockState(), 3);
                     }

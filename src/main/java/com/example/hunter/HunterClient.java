@@ -477,6 +477,7 @@ public final class HunterClient {
             poseStack.translate(0.0D, -MadGodStare.RENDER_ORIGIN_Y, 0.0D);
             event.getNodeCollector().submitModel(HUNTER_PLAYER_MODEL, state, poseStack,
                 RenderTypes.entityCutout(MadGodModel.TEXTURE), state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor);
+            MadGodModel.renderAura(state.ageInTicks, poseStack, event.getNodeCollector());
             poseStack.popPose();
             return true;
         }
