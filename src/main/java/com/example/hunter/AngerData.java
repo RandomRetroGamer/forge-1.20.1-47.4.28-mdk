@@ -237,11 +237,7 @@ public class AngerData extends SavedData {
                 int dz = index / side - sweepStage;
                 int distance = Math.max(Math.max(-dx, dx - 15), Math.max(-dz, dz - 15));
                 if (distance < 1 || distance > sweepStage) continue;
-                double angle = Math.atan2(dz - 7.5, dx - 7.5);
-                double branch = Math.abs(Math.sin(angle * 6 + distance * 0.16
-                    + Math.sin(angle * 3 + distance * 0.11) * 1.1));
-                double width = Math.min(1.0, 0.15 + Math.max(0, sweepStage - distance - 3) * 0.055);
-                if (distance > 1 && branch > width) continue;
+                if (distance > 1 && !onRimFracture(dx, dz, distance, sweepStage)) continue;
                 int worldX = originX + dx;
                 int worldZ = originZ + dz;
                 if (!level.hasChunk(worldX >> 4, worldZ >> 4)) continue;
@@ -281,6 +277,21 @@ public class AngerData extends SavedData {
             setDirty();
             break;
         }
+    }
+
+    private static boolean onRimFracture(int x, int z, int depth, int stage) {
+        boolean eastWest = Math.max(-x, x - 15) == depth;
+        int along = eastWest ? z : x;
+        // Mirror the two spire anchors on each face. Grow straight runs joined by
+        // square elbows, with a short barb peeling off between successive turns.
+        int offset = along < 8 ? 7 - along : along - 8;
+        int sidePhase = (eastWest ? 2 : 0) + ((eastWest ? x : z) < 0 ? 1 : 0);
+        int step = depth + sidePhase + (along < 8 ? 0 : 2);
+        int center = 1 + 2 * (step / 7);
+        int inner = step % 7 == 0 ? center - 2 : center;
+        int outer = step % 7 == 4 ? center + 3 : center;
+        int thickness = Math.min(2, (stage - depth) / 8);
+        return offset >= inner - thickness && offset <= outer + thickness;
     }
 
     /** Remove connected natural logs and leaves without loading distant chunks. */
