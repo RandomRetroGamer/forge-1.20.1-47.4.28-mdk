@@ -108,6 +108,36 @@ final class CorruptionPattern {
         for (Shard shard : shards) shard.draw(boxes, revealTicks, time, detail);
     }
 
+    // A stepped, opening eye at the build limit. Pure geometry: the pit still drops into the void.
+    static void drawEye(Boxes shadow, Boxes blood, Boxes ember, Boxes glint, float age, float time) {
+        shadow.draw(0, 0.125F, 0, 16, 0.25F, 16);
+        float open = smooth(age / 28);
+        if (open == 0) return;
+        float pulse = (float) Math.sin(time * Math.PI / 64);
+        for (int side = -1; side <= 1; side += 2) {
+            for (int step = 0; step < 5; step++) {
+                // Twin lids meet at the corners, with barbs rising toward the walls.
+                float x = side * (step + 1.5F);
+                float z = (3.75F - step * 0.75F) * open;
+                for (int lid = -1; lid <= 1; lid += 2) {
+                    blood.draw(x, 0.32F, lid * z, 1.5F, 0.125F, 0.55F);
+                    blood.draw(x + side * 0.5F, 0.32F, lid * (z - 0.375F * open), 0.5F, 0.125F, 0.8F * open);
+                    if (step % 2 == 0) {
+                        blood.draw(x, 0.32F, lid * (z + open), 0.32F, 0.125F, 2 * open);
+                    }
+                }
+                ember.draw(x, 0.43F, 0, 1, 0.0625F, (7F - step * 1.5F) * open);
+            }
+            blood.draw(side * 7, 0.32F, 0, 2, 0.125F, 0.5F);
+            blood.draw(0, 0.32F, side * 6, 0.5F, 0.125F, 4 * open);
+            blood.draw(0, 0.32F, side * 4, 2.5F, 0.125F, 0.5F);
+            glint.draw(side * 1.5F, 0.52F, 0, 0.5F, 0.0625F, 3.5F * open);
+        }
+        ember.draw(0, 0.43F, 0, 2, 0.0625F, 7 * open);
+        shadow.draw(0, 0.61F, 0, 1.35F + 0.35F * pulse, 0.125F, 6 * open);
+        glint.draw(-0.4F, 0.75F, -1.4F * open, 0.5F, 0.125F, 0.5F * open);
+    }
+
     private record Spire(float x, float z, float width, float height, float delay,
                          float joint, float depth, float phase) {
         void draw(Boxes boxes, float charge, float reveal, float time, boolean detail) {

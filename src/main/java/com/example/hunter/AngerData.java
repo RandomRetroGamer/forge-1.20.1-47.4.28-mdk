@@ -34,7 +34,7 @@ public class AngerData extends SavedData {
     private static final int COOKED_FOOD_PER_POINT = 5;
     private static final Direction[] NEIGHBORS = Direction.values();
     private int points;
-    private int smeltedOreCount;
+    private int oreCount;
     private int cookedFoodCount;
     private final List<CompoundTag> infections = new ArrayList<>();
     private record SiteKey(String dimension, long chunk) {}
@@ -54,7 +54,7 @@ public class AngerData extends SavedData {
     public static AngerData load(CompoundTag tag) {
         AngerData data = new AngerData();
         data.points = Math.max(0, tag.getIntOr("points", 0));
-        data.smeltedOreCount = Math.floorMod(tag.getIntOr("smeltedOreCount", 0), ORES_PER_POINT);
+        data.oreCount = Math.floorMod(tag.getIntOr("smeltedOreCount", 0), ORES_PER_POINT);
         data.cookedFoodCount = Math.floorMod(tag.getIntOr("cookedFoodCount", 0), COOKED_FOOD_PER_POINT);
         ListTag sites = tag.getListOrEmpty("infections");
         for (int i = 0; i < sites.size(); i++) data.addSite(sites.getCompoundOrEmpty(i).copy());
@@ -65,7 +65,7 @@ public class AngerData extends SavedData {
 
     private CompoundTag save(CompoundTag tag) {
         tag.putInt("points", points);
-        tag.putInt("smeltedOreCount", smeltedOreCount);
+        tag.putInt("smeltedOreCount", oreCount);
         tag.putInt("cookedFoodCount", cookedFoodCount);
         ListTag sites = new ListTag();
         for (CompoundTag site : infections) sites.add(site.copy());
@@ -310,17 +310,23 @@ public class AngerData extends SavedData {
         }
     }
 
-    public void addSmeltedOres(int amount) {
+    String progress() {
+        return "Anger: " + points + " | Ores: " + oreCount + "/" + ORES_PER_POINT
+            + " | Cooked food: " + cookedFoodCount + "/" + COOKED_FOOD_PER_POINT;
+    }
+
+    // Mined and smelted ores share progress. Keep the original save key for existing worlds.
+    public void addOres(int amount) {
         if (amount < 0) {
-            throw new IllegalArgumentException("Cannot add a negative smelted ore amount.");
+            throw new IllegalArgumentException("Cannot add a negative ore amount.");
         }
         if (amount == 0) {
             return;
         }
 
-        long total = (long) smeltedOreCount + amount;
+        long total = (long) oreCount + amount;
         int pointsEarned = (int) (total / ORES_PER_POINT);
-        smeltedOreCount = (int) (total % ORES_PER_POINT);
+        oreCount = (int) (total % ORES_PER_POINT);
         if (pointsEarned > 0) {
             addPlayerPoints(pointsEarned);
         } else {

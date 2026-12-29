@@ -17,7 +17,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.SimpleChannel;
 
 public final class HunterNetwork {
-    private static final int PROTOCOL_VERSION = 8;
+    private static final int PROTOCOL_VERSION = 9;
     private static final int OPEN_SCREEN_PACKET = 0;
     private static final int MENU_ACTION_PACKET = 1;
     private static final int CHUNK_EFFECT_PACKET = 5;
@@ -43,6 +43,11 @@ public final class HunterNetwork {
         Identifier.fromNamespaceAndPath("hunter", "main")).networkProtocolVersion(PROTOCOL_VERSION).simpleChannel();
 
     public static void register() {
+        CHANNEL.messageBuilder(PointsPacket.class, 12, NetworkDirection.PLAY_TO_CLIENT)
+            .encoder((packet, buffer) -> buffer.writeVarInt(packet.points))
+            .decoder(buffer -> new PointsPacket(buffer.readVarInt()))
+            .consumerMainThread(PointsPacket::handle)
+            .add();
         CHANNEL.messageBuilder(LimbPacket.class, 11, NetworkDirection.PLAY_TO_CLIENT)
             .encoder((packet, buffer) -> {
                 buffer.writeUUID(packet.player);
@@ -155,6 +160,16 @@ public final class HunterNetwork {
 
         private void handle(CustomPayloadEvent.Context context) {
             HunterClient.setBloodCurse(quarry, destination);
+        }
+    }
+
+    static void sendPoints(ServerPlayer hunter, int points) {
+        CHANNEL.send(new PointsPacket(points), PacketDistributor.PLAYER.with(hunter));
+    }
+
+    private record PointsPacket(int points) {
+        private void handle(CustomPayloadEvent.Context context) {
+            HunterClient.updatePoints(points);
         }
     }
 

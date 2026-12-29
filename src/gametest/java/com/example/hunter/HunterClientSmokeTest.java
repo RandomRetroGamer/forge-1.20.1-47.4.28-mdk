@@ -1,6 +1,10 @@
 package com.example.hunter;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import java.util.List;
+import java.util.UUID;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.ModelLayers;
@@ -43,6 +47,7 @@ public final class HunterClientSmokeTest {
         KeyMapping.click(key);
         if (!HunterClient.consumeMenuPress()) throw new AssertionError("Short menu tap lost");
 
+        verifySelection();
         var models = client.getModelManager().getBlockStateModelSet();
         if (!(models.get(HunterMod.CORRUPTED_BLOCK.get().defaultBlockState()) instanceof CorruptedBlockModel)) {
             throw new AssertionError("Missing corruption model");
@@ -66,5 +71,30 @@ public final class HunterClientSmokeTest {
         if (!model.leftArm.visible || !model.rightLeg.visible) throw new AssertionError("Limb state leaked between players");
         com.mojang.logging.LogUtils.getLogger().info("Mad God client smoke test passed");
         client.stop();
+    }
+
+    private static void verifySelection() {
+        var first = new HunterNetwork.PlayerOption(UUID.randomUUID(), "First");
+        var second = new HunterNetwork.PlayerOption(UUID.randomUUID(), "Second");
+        var third = new HunterNetwork.PlayerOption(UUID.randomUUID(), "Third");
+        var screen = new HunterScreen(List.of(first, second, third), null, false, false, false, 0) {
+            int action = -1;
+            UUID selected;
+            @Override void choose(int mode, UUID id) { action = mode; selected = id; }
+        };
+        screen.init(320, 240);
+        var left = new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0);
+        screen.mouseScrolled(120, 155, 0, -1);
+        screen.mouseClicked(new MouseButtonEvent(120, 155, left), false);
+        if (screen.action != HunterNetwork.MODE_PLAYER || !second.id().equals(screen.selected)) {
+            throw new AssertionError("Visibility selection after scrolling");
+        }
+        screen.mouseClicked(new MouseButtonEvent(120, 60, left), false);
+        screen.updatePoints(50);
+        screen.mouseClicked(new MouseButtonEvent(90, 158, left), false);
+        screen.mouseClicked(new MouseButtonEvent(120, 135, left), false);
+        if (screen.action != HunterNetwork.MODE_LIGHTNING || !first.id().equals(screen.selected)) {
+            throw new AssertionError("Small screen target selection after points update");
+        }
     }
 }

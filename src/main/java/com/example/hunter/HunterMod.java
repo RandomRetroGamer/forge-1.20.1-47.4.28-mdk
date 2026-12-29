@@ -69,6 +69,7 @@ public class HunterMod {
     private final Map<UUID, Float> lastFogIntensity = new HashMap<>();
     private final Map<UUID, Float> lastStareIntensity = new HashMap<>();
     private int infectionTestTicksRemaining;
+    private int lastPoints;
     private final Map<UUID, UUID> lastStareHunter = new HashMap<>();
     public HunterMod(FMLJavaModLoadingContext context) {
         var modBus = context.getModBusGroup();
@@ -76,6 +77,8 @@ public class HunterMod {
         BLOCKS.register(modBus);
         EntityAttributeCreationEvent.BUS.addListener(this::registerAttributes);
         net.minecraftforge.event.entity.living.LivingFallEvent.BUS.addListener(this::onThrownEntityFall);
+        net.minecraftforge.event.entity.living.LivingDeathEvent.BUS.addListener(
+            net.minecraftforge.eventbus.api.listener.Priority.LOWEST, HunterZombies::onDeath);
         RegisterCommandsEvent.BUS.addListener(this::onCommands);
         net.minecraftforge.event.level.ChunkWatchEvent.Watch.BUS.addListener(this::onWatchChunk);
         PlayerEvent.PlayerLoggedInEvent.BUS.addListener(this::onLogin);
@@ -218,9 +221,9 @@ public class HunterMod {
     }
 
     private static int showAngerPoints(CommandSourceStack source) {
-        int points = AngerData.get(source.getServer()).get();
-        source.sendSuccess(() -> Component.literal("Anger: " + points), false);
-        return points;
+        AngerData anger = AngerData.get(source.getServer());
+        source.sendSuccess(() -> Component.literal(anger.progress()), false);
+        return anger.get();
     }
 
     private static int setGrabEnabled(CommandSourceStack source, boolean enabled) {
@@ -495,11 +498,14 @@ public class HunterMod {
         if (e.server().getTickCount() % 20 != 0) {
             return;
         }
+        int points = AngerData.get(e.server()).get();
         for (ServerPlayer player : e.server().getPlayerList().getPlayers()) {
             if (HunterManager.isHunter(player.getUUID())) {
+                if (lastPoints != points) HunterNetwork.sendPoints(player, points);
                 HunterManager.sendVisibilityStatus(player);
             }
         }
+        lastPoints = points;
     }
 
     public void onClone(PlayerEvent.Clone e) {

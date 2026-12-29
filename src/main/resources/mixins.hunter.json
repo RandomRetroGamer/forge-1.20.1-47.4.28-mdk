@@ -8,7 +8,8 @@
     "FoodDataAccessor",
     "ChunkMapAccessor",
     "TrackedEntityInvoker",
-    "TrackedEntityMixin"
+    "TrackedEntityMixin",
+    "WaypointTransmitterMixin"
   ],
   "client": [
     "StareMouseMixin",

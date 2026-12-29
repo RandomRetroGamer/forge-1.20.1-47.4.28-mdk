@@ -25,7 +25,7 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = "hunter", value = Dist.CLIENT)
 public final class ChunkCorruptionRenderer {
     private record Effect(CorruptionPattern pattern, int rimY, boolean infected, int receivedAt, int age,
-                          AABB bounds) {}
+                          AABB bounds, AABB floorBounds) {}
 
     private static final Map<ChunkPos, Effect> EFFECTS = new HashMap<>();
     private record Sprout(Direction face, int start, float x, float z, float height, float reach, boolean turn) {}
@@ -47,7 +47,10 @@ public final class ChunkCorruptionRenderer {
         CorruptionPattern pattern = old == null ? new CorruptionPattern(seed) : old.pattern();
         AABB bounds = new AABB(pos.getMinBlockX() - 2, rimY - 26, pos.getMinBlockZ() - 2,
             pos.getMinBlockX() + 18, rimY + 20, pos.getMinBlockZ() + 18);
-        EFFECTS.put(pos, new Effect(pattern, rimY, infected, client.gui.hud.getGuiTicks(), age, bounds));
+        int floor = client.level.getMinY();
+        AABB floorBounds = new AABB(pos.getMinBlockX(), floor, pos.getMinBlockZ(),
+            pos.getMinBlockX() + 16, floor + 2, pos.getMinBlockZ() + 16);
+        EFFECTS.put(pos, new Effect(pattern, rimY, infected, client.gui.hud.getGuiTicks(), age, bounds, floorBounds));
     }
 
     @SubscribeEvent
@@ -77,12 +80,23 @@ public final class ChunkCorruptionRenderer {
             double x = pos.getMiddleBlockX() - camera.x;
             double z = pos.getMiddleBlockZ() - camera.z;
             double distanceSq = x * x + z * z;
-            if (distanceSq > 144 * 144 || !state.cameraRenderState.cullFrustum.isVisible(effect.bounds())) continue;
+            if (distanceSq > 144 * 144) continue;
 
             // Stay fully raised until the server finishes, even if clearing takes many ticks.
             float age = (float) effect.age() + (tick - effect.receivedAt()) + partialTick;
             float charge = effect.infected() ? 1 : age / HunterManager.CHUNK_DELETION_CHARGE_TICKS;
             float reveal = effect.infected() ? age : 0;
+            // The bottom can be in view while the entire rim is behind the camera.
+            if (effect.infected() && state.cameraRenderState.cullFrustum.isVisible(effect.floorBounds())) {
+                state.particlesRenderState.add((collector, view) -> {
+                    PoseStack floor = new PoseStack();
+                    floor.translate(x, effect.floorBounds().minY - camera.y, z);
+                    collector.submitCustomGeometry(floor, RenderTypes.debugFilledBox(), (pose, vertices) ->
+                        CorruptionPattern.drawEye(boxes(pose, vertices, 0xFF050207), boxes(pose, vertices, 0xFF801326),
+                            boxes(pose, vertices, 0xFFFF4336), boxes(pose, vertices, 0xFFFFD59A), reveal, (tick & 4095) + partialTick));
+                });
+            }
+            if (!state.cameraRenderState.cullFrustum.isVisible(effect.bounds())) continue;
             state.particlesRenderState.add((collector, view) -> {
                 PoseStack poses = new PoseStack();
                 poses.translate(x, effect.rimY() - camera.y, z);

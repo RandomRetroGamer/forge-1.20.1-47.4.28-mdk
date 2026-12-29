@@ -341,6 +341,8 @@ public class HunterManager {
     static void retrack(ServerPlayer hunter) {
         // Re-evaluate this player's viewers without tearing down everything they track.
         ServerLevel level = hunter.level();
+        // Locator connections are independent of chunk entity tracking.
+        level.getWaypointManager().updateWaypoint(hunter);
         ChunkMapAccessor map = (ChunkMapAccessor) level.getChunkSource().chunkMap;
         Object tracker = map.hunter$getEntityMap().get(hunter.getId());
         if (tracker instanceof TrackedEntityInvoker tracked) {

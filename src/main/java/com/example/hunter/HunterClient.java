@@ -600,6 +600,10 @@ public final class HunterClient {
         if (!stareLocked) resistedYaw = resistedPitch = 0;
     }
 
+    static void updatePoints(int points) {
+        if (Minecraft.getInstance().gui.screen() instanceof HunterScreen screen) screen.updatePoints(points);
+    }
+
     public static void openHunterScreen(List<HunterNetwork.PlayerOption> players, UUID chosen,
             boolean visibleToEveryone, boolean auraEnabled, boolean stareAuraEnabled, int points, boolean refresh) {
         if (refresh) {
